@@ -11,7 +11,7 @@
   "features": {
     "../features/common-vscode": {},
     "ghcr.io/devcontainers/features/node:2.1.2": {
-      "version": "22"
+      "version": "26"
     },
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1.10.3": {
       "moby": false
