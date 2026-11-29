@@ -218,13 +218,6 @@
       "skillPath": "skills/disciplines/level-design/SKILL.md",
       "computedHash": "f150b2062dff70863a6efcbf51e2b574acee303aac7f7676e384980db5947b82"
     },
-    "mnem": {
-      "source": "EpicSpartanRyan/mnem-skill",
-      "commit": "3b854ebf839d242b0cba652df436536166168776",
-      "sourceType": "github",
-      "skillPath": "skills/mnem/SKILL.md",
-      "computedHash": "2cf642e6e9310ea7ccc4f6fd01b325b3648a26615e693d9bfbcbb3ca5da80eef"
-    },
     "performance-optimization": {
       "source": "gamedev-skills/awesome-gamedev-agent-skills",
       "commit": "c6ca6c41c839b68319ffc08430b99ab768debc32",
@@ -266,6 +259,20 @@
       "sourceType": "github",
       "skillPath": "skills/genres/puzzle/SKILL.md",
       "computedHash": "8487e630e06625a42cf805e72f30446731b7e2dc497c5eff9815be26d3d77a54"
+    },
+    "qdrant-clients-sdk": {
+      "source": "qdrant/skills",
+      "commit": "ebd8207310fcfa795a39310f4d905174b4dc4df0",
+      "sourceType": "github",
+      "skillPath": "skills/qdrant-clients-sdk/SKILL.md",
+      "computedHash": "aa29e2981ab1c69336182f1ea385b6547ff19065c1c8b60a1d85885bcf6279cb"
+    },
+    "qdrant-deployment-options": {
+      "source": "qdrant/skills",
+      "commit": "ebd8207310fcfa795a39310f4d905174b4dc4df0",
+      "sourceType": "github",
+      "skillPath": "skills/qdrant-deployment-options/SKILL.md",
+      "computedHash": "1f558c6eec118b4c488da2ba1640ad2a3e10bd555d66d93cdfb644c3c0292475"
     },
     "roguelike": {
       "source": "gamedev-skills/awesome-gamedev-agent-skills",
