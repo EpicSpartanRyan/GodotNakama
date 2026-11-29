@@ -77,8 +77,8 @@ least friction possible.
   `bash docs/build-rag.sh` (or the "Docs: Build RAG" task, which
   runs right after "Skills: Install" in the first-time setup
   sequence).
-- The script installs mnem 0.1.3 (pinned, sha256-verified) and the
-  mnem skill, downloads the Godot + Nakama docs plus the 20
+- The script installs mnem 0.1.3 (pinned, sha256-verified),
+  downloads the Godot + Nakama docs plus the 20
   libraries at pinned commits, stages only .md/.rst/.txt files,
   and ingests them in small batches, one source at a time.
 - The graph lives at `$HOME/.godotnakama-rag/graph` (outside

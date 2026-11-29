@@ -5,14 +5,17 @@
 # What it does:
 #   1. Installs the mnem 0.1.3 binary (pinned release, sha256-verified) and
 #      pre-seeds the MiniLM embedder model (~92 MB, HuggingFace).
-#   2. Installs the mnem agent skill (EpicSpartanRyan/mnem-skill) for Cline.
-#   3. Downloads every documentation source — the Godot + Nakama docs plus
+#   2. Downloads every documentation source — the Godot + Nakama docs plus
 #      the 20 libraries Bryan listed — pins each repo to a fixed commit,
 #      stages only .md/.rst/.txt doc files, and ingests them into a
 #      dedicated mnem graph in small batches, one source at a time, each
 #      committing separately.
-#   4. Reindexes embeddings once at the end and verifies retrieval with
+#   3. Reindexes embeddings once at the end and verifies retrieval with
 #      three test queries.
+#
+# NOTE: this script does NOT install the mnem skill. The skill comes from
+# skills-lock.json via the "Skills: Install" task, which runs before this
+# script in "run all first time recommended tasks".
 #
 # Where the graph lives (override with RAG_DIR):
 #   $HOME/.godotnakama-rag/graph
@@ -33,7 +36,7 @@
 #   (the graph itself is kept; re-ingesting unchanged files is a no-op in
 #   mnem — same bytes produce the same commit IDs).
 #
-# Requirements: git, curl, tar, sha256sum, node 22 (for `npx skills`).
+# Requirements: git, curl, tar, sha256sum.
 # Runs inside the GodotNakama devcontainer. Do NOT run it without network
 # access: the first run downloads the mnem binary (~23 MB), the embedder
 # model (~92 MB) and all documentation sources.
@@ -49,7 +52,7 @@ MNEM_TARBALL_URL="https://github.com/Uranid/mnem/releases/download/v0.1.3/mnem-x
 MNEM_TARBALL_SHA256="bc6d69a99322f474ee3aac7b6cee66061e5fcfaeae7387577eef7220e89b1e9d"
 # v0.1.3 is the newest release with a Linux tarball (verified 2026-11-27:
 # v0.1.6 ships only a Windows binary; there is no v0.1.7 release tag).
-# See the mnem skill (EpicSpartanRyan/mnem-skill) for the full caveat.
+# See the mnem skill for the full caveat.
 
 HF_MODEL_URL="https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx"
 HF_TOKENIZER_URL="https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/tokenizer.json"
@@ -180,22 +183,6 @@ preseed_embedder() {
     log "WARN: could not pre-seed tokenizer.json — mnem will try its own download on first use"
     return 0; }
   log "embedder model pre-seeded"
-  return 0
-}
-
-# --- mnem skill: best-effort (the "Skills: Install" task also installs it
-# from skills-lock.json, so a failure here must not block the RAG build).
-install_mnem_skill() {
-  if ! command -v node >/dev/null 2>&1; then
-    log "WARN: node not found — skipping mnem skill install (run 'npx skills install' later)"
-    return 0
-  fi
-  log "installing mnem skill for Cline ..."
-  if npx skills add EpicSpartanRyan/mnem-skill -a cline >>"$LOG_FILE" 2>&1; then
-    log "mnem skill installed"
-  else
-    log "WARN: 'npx skills add EpicSpartanRyan/mnem-skill -a cline' failed — the skill is also in skills-lock.json, install it with 'npx skills install'"
-  fi
   return 0
 }
 
@@ -788,7 +775,6 @@ need git; need curl; need tar; need sha256sum
 
 install_mnem || { log "FATAL: mnem install failed"; exit 1; }
 preseed_embedder
-install_mnem_skill
 init_graph || { log "FATAL: graph init failed"; exit 1; }
 
 mkdir -p "$SOURCES_DIR" "$STAGE_DIR"
