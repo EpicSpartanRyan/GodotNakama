@@ -8,6 +8,7 @@
       "command": "echo 'Environment setup completed successfully.'",
       "dependsOrder": "sequence",
       "dependsOn": [
+        "Skills: Install",
         ".NET: Restore Tools",
         ".NET: Install Profiler",
         "Templates: Instantiate",
@@ -21,6 +22,16 @@
         "Nakama: Open Panel",
         "Environment: Run Doctor"
       ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Skills: Install",
+      "group": "skills",
+      "type": "shell",
+      "command": "npx skills install",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "problemMatcher": []
     },
     {
