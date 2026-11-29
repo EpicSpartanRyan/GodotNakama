@@ -23,7 +23,7 @@
 # Where the data lives (override with RAG_DIR):
 #   $HOME/.godotnakama-rag/qdrant-data   (Qdrant storage)
 #   $HOME/.godotnakama-rag/bin/qdrant    (pinned Qdrant binary)
-#   $HOME/.godotnakama-rag/venv          (Python deps: qdrant-client)
+#   $HOME/.godotnakama-rag/venv          (uv-managed Python deps: qdrant-client)
 #   $HOME/.godotnakama-rag/sources|staging|state|logs
 #   Nothing is written under the repo tree, so no .gitignore change is
 #   needed, and the data is never committed.
@@ -47,6 +47,8 @@
 #       nohup bash docs/build-rag.sh > /tmp/build-rag.out 2>&1 &
 #
 # Requirements: git, curl, tar, sha256sum, python3.
+# uv is installed by the script itself if missing (pinned 0.13.10
+# standalone binary); the devcontainers also provide it via a feature.
 # Runs inside the GodotNakama devcontainer. Do NOT run it without
 # network access: the first run downloads Qdrant (~35 MB), all
 # documentation sources, and (if missing) the Ollama embedding model
@@ -61,7 +63,7 @@
 # the Qdrant + chunking + staging path can be smoke-tested on a machine
 # without Ollama. It needs the Xenova model files in
 # ~/.cache/huggingface (same layout the old setup pre-seeded) and installs
-# onnxruntime + tokenizers + numpy into the venv.
+# onnxruntime + tokenizers + numpy into the uv-managed venv.
 set -uo pipefail
 
 # ---------------------------------------------------------------- config ---
@@ -74,6 +76,12 @@ QDRANT_TARBALL_SHA256="7c3e956b97830a9faa6391540330380c2fa4aa2f92df99bd8d1880a70
 # this asset; the hash above is the sha256 of the v1.20.2 release download
 # measured 2026-11-29 (the extracted binary matches the PoC binary
 # byte-for-byte). Re-runs verify the download against it.
+UV_VERSION="0.13.10"
+UV_TARBALL_URL="https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-musl.tar.gz"
+UV_TARBALL_SHA256="5597970380083a340b7983af05a84824b4db1c62b7059c796935b7fd6dc95fd2"
+# musl static build: no glibc requirement. The tarball contains `uv` and
+# `uvx` at the top level. Hash from the official 0.13.10 release
+# (published 2026-11-24).
 QDRANT_URL="${QDRANT_URL:-http://localhost:6333}"
 COLLECTION="godotnakama-docs"
 
@@ -115,6 +123,9 @@ QDRANT_DATA="$RAG_DIR/qdrant-data"
 QDRANT_BIN_DIR="$RAG_DIR/bin"
 QDRANT_BIN="$QDRANT_BIN_DIR/qdrant"
 VENV="$RAG_DIR/venv"
+UV_BIN_DIR="$RAG_DIR/bin"
+UV_BIN="$UV_BIN_DIR/uv"
+UV=""
 SOURCES_DIR="$RAG_DIR/sources"
 STAGE_DIR="$RAG_DIR/staging"
 STATE_DIR="$RAG_DIR/state"
@@ -228,25 +239,72 @@ ensure_qdrant() {
   return 1
 }
 
-# --- Python deps: a venv under $RAG_DIR (qdrant-client for the ingest /
-# query helpers; plus onnxruntime + tokenizers + numpy only for the
-# RAG_EMBEDDER=onnx test path). Falls back to --user packages if venv
-# creation fails.
-ensure_venv() {
+# --- uv: use the devcontainer's uv if present, else install the pinned
+# standalone binary under $RAG_DIR/bin (sha256-verified, same download
+# pattern as the Qdrant install). The devcontainers provide uv via the
+# jsburckhardt devcontainer feature, but the script must also work on a
+# container built before that feature was added — and on a machine with
+# no pip at all (this devcontainer ships python3 without pip).
+ensure_uv() {
+  if command -v uv >/dev/null 2>&1; then
+    UV="uv"
+    log "uv found: $(uv --version 2>/dev/null | head -n 1)"
+    return 0
+  fi
+  if [ -x "$UV_BIN" ]; then
+    UV="$UV_BIN"
+    log "uv found at $UV_BIN"
+    return 0
+  fi
+  log "installing uv $UV_VERSION ..."
+  local tmp
+  tmp=$(mktemp -d)
+  curl -fsSL --retry 2 --max-time 300 -o "$tmp/uv.tar.gz" "$UV_TARBALL_URL" || {
+    log "ERROR: download failed: $UV_TARBALL_URL"; rm -rf "$tmp"; return 1; }
+  ( cd "$tmp" && echo "$UV_TARBALL_SHA256  uv.tar.gz" | sha256sum -c - ) >>"$LOG_FILE" 2>&1 || {
+    log "ERROR: sha256 mismatch for uv $UV_VERSION"; rm -rf "$tmp"; return 1; }
+  tar xzf "$tmp/uv.tar.gz" -C "$tmp" || { log "ERROR: extract failed"; rm -rf "$tmp"; return 1; }
+  local uv_src="$tmp/uv"
+  if [ ! -x "$uv_src" ]; then
+    uv_src=$(find "$tmp" -name uv -type f -perm -u+x 2>/dev/null | head -n 1)
+  fi
+  [ -n "$uv_src" ] && [ -x "$uv_src" ] || {
+    log "ERROR: uv binary not found in tarball"; rm -rf "$tmp"; return 1; }
+  mkdir -p "$UV_BIN_DIR"
+  cp "$uv_src" "$UV_BIN"
+  chmod +x "$UV_BIN"
+  rm -rf "$tmp"
+  [ "$("$UV_BIN" --version 2>/dev/null | awk '{print $2}')" = "$UV_VERSION" ] || {
+    log "ERROR: installed uv does not report $UV_VERSION"; return 1; }
+  UV="$UV_BIN"
+  log "uv $UV_VERSION installed at $UV_BIN"
+  return 0
+}
+
+# --- Python deps: a uv-managed venv under $RAG_DIR (qdrant-client for
+# the ingest / query helpers; plus onnxruntime + tokenizers + numpy only
+# for the RAG_EMBEDDER=onnx test path). Dep-install failures print the
+# tool output instead of hiding it in the log — the old pip failure was
+# silent (this devcontainer has no pip at all).
+ensure_python_deps() {
   local reqs="qdrant-client"
   [ "$EMBEDDER" = "onnx" ] && reqs="$reqs onnxruntime tokenizers numpy"
   if [ -x "$VENV/bin/python" ]; then
     PY="$VENV/bin/python"
-  elif python3 -m venv "$VENV" >>"$LOG_FILE" 2>&1; then
+  elif "$UV" venv "$VENV" >"$LOG_DIR/.uv-venv.out" 2>&1; then
     PY="$VENV/bin/python"
   else
-    log "WARN: python venv unavailable, installing deps with --user into system python3"
-    PY="python3"
+    log "ERROR: uv venv failed — output:"
+    tee -a "$LOG_FILE" < "$LOG_DIR/.uv-venv.out"
+    return 1
   fi
   log "installing python deps ($reqs) ..."
   # shellcheck disable=SC2086
-  "$PY" -m pip install -q $reqs >>"$LOG_FILE" 2>&1 || {
-    log "ERROR: pip install failed ($reqs)"; return 1; }
+  if ! "$UV" pip install --python "$PY" $reqs >"$LOG_DIR/.uv-pip.out" 2>&1; then
+    log "ERROR: uv pip install failed ($reqs) — output:"
+    tee -a "$LOG_FILE" < "$LOG_DIR/.uv-pip.out"
+    return 1
+  fi
   return 0
 }
 
@@ -805,7 +863,8 @@ main() {
 
   install_qdrant || { log "FATAL: qdrant install failed"; exit 1; }
   ensure_qdrant || { log "FATAL: qdrant start failed"; exit 1; }
-  ensure_venv || { log "FATAL: python deps failed"; exit 1; }
+  ensure_uv || { log "FATAL: uv setup failed"; exit 1; }
+  ensure_python_deps || { log "FATAL: python deps failed"; exit 1; }
   if [ "$EMBEDDER" = "ollama" ]; then
     ensure_ollama || { log "FATAL: ollama setup failed"; exit 1; }
   else

@@ -91,6 +91,11 @@ least friction possible.
   collection first (fresh deterministic build, no partial state);
   pass `--resume` to keep the existing collection and skip sources
   already done, or `--only <slug>` to re-ingest a single source.
+- Python deps (`qdrant-client`) live in a uv-managed venv at
+  `$HOME/.godotnakama-rag/venv`. uv comes from the devcontainer
+  feature (`ghcr.io/jsburckhardt/devcontainer-features/uv:1`, pinned
+  0.13.10); the script installs the same pinned uv binary itself if
+  it is missing, so the build works before a container rebuild too.
 - Qdrant stays running after the build — queries hit the warm
   server (~0.1s). Stop it with
   `kill $(cat $HOME/.godotnakama-rag/qdrant.pid)` (only if the
