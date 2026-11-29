@@ -333,11 +333,11 @@ reset_collection() {
 # --- ingest one staging dir into Qdrant via docs/rag-ingest.py.
 ingest_stage() {
   local slug="$1" dir="$2"
-  log "ingest stage $slug: $dir"
+  log "ingest stage $slug: $dir (embedding with $EMBEDDER — this may take a while; progress follows below)"
   "$PY" "$SCRIPT_DIR/rag-ingest.py" --source-dir "$dir" --source-slug "$slug" \
     --collection "$COLLECTION" --qdrant-url "$QDRANT_URL" \
     --embedder "$EMBEDDER" --ollama-url "$OLLAMA_URL" --ollama-model "$OLLAMA_MODEL" \
-    >>"$LOG_FILE" 2>&1 || { log "ERROR: ingest failed for $slug"; return 1; }
+    2>&1 | tee -a "$LOG_FILE" || { log "ERROR: ingest failed for $slug"; return 1; }
   log "ingest stage $slug OK"
   return 0
 }
@@ -587,8 +587,8 @@ src_testsdk() {
   cp "$clone/README.md" "$stage/testfx-readme.md" || return 1
   cp "$clone/docs/README.md" "$stage/testfx-docs-readme.md" || return 1
   cp "$clone/docs/architecture/mtp.md" "$stage/mtp-architecture.md" || return 1
-  fetch_text "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-microsoft-testing-platform-intro" "$stage/mtp-intro.txt" || return 1
-  fetch_text "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-microsoft-testing-platform-run-and-debug" "$stage/mtp-run-and-debug.txt" || return 1
+  fetch_text "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-platform-intro" "$stage/mtp-intro.txt" || return 1
+  fetch_text "https://learn.microsoft.com/en-us/dotnet/core/testing/microsoft-testing-platform-run-and-debug" "$stage/mtp-run-and-debug.txt" || return 1
   ingest_stage "testsdk" "$stage" || return 1
   return 0
 }
