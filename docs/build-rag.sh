@@ -1,61 +1,90 @@
 #!/usr/bin/env bash
 # docs/build-rag.sh — Deterministic, reproducible build of the GodotNakama
-# documentation RAG graph (mnem 0.1.3).
+# documentation RAG in Qdrant.
 #
 # What it does:
-#   1. Installs the mnem 0.1.3 binary (pinned release, sha256-verified) and
-#      pre-seeds the MiniLM embedder model (~92 MB, HuggingFace).
-#   2. Downloads every documentation source — the Godot + Nakama docs plus
-#      the 20 libraries Bryan listed — pins each repo to a fixed commit,
-#      stages only .md/.rst/.txt doc files, and ingests them into a
-#      dedicated mnem graph in small batches, one source at a time, each
-#      committing separately.
-#   3. Reindexes embeddings once at the end and verifies retrieval with
-#      three test queries.
+#   1. Installs a pinned Qdrant 1.20.2 binary (sha256-verified) and starts
+#      it as a warm server on http://localhost:6333 (or reuses one that
+#      is already listening). Qdrant stays running after the build —
+#      queries hit the warm server (~0.1s) instead of loading a store
+#      per call.
+#   2. Downloads every documentation source — the Godot + Nakama docs
+#      plus the 20 libraries Bryan listed — pins each repo to a fixed
+#      commit, stages only .md/.rst/.txt doc files, chunks them, embeds
+#      them with Ollama (nomic-embed-text, 768-dim, GPU on Bryan's
+#      machine) and upserts them into the `godotnakama-docs` collection,
+#      one source at a time.
+#   3. Verifies retrieval with three test searches.
 #
-# NOTE: this script does NOT install the mnem skill. The skill comes from
-# skills-lock.json via the "Skills: Install" task, which runs before this
-# script in "run all first time recommended tasks".
+# NOTE: this script does NOT install any agent skill. The qdrant skills
+# come from skills-lock.json via the "Skills: Install" task, which runs
+# before this script in "run all first time recommended tasks".
 #
-# Where the graph lives (override with RAG_DIR):
-#   $HOME/.godotnakama-rag/graph
-#   Restorable state = graph/.mnem/repo.redb + graph/.mnem/config.toml
-#   (NOT the .car export alone). Nothing is written under the repo tree,
-#   so no .gitignore change is needed, and the graph is never committed.
+# Where the data lives (override with RAG_DIR):
+#   $HOME/.godotnakama-rag/qdrant-data   (Qdrant storage)
+#   $HOME/.godotnakama-rag/bin/qdrant    (pinned Qdrant binary)
+#   $HOME/.godotnakama-rag/venv          (Python deps: qdrant-client)
+#   $HOME/.godotnakama-rag/sources|staging|state|logs
+#   Nothing is written under the repo tree, so no .gitignore change is
+#   needed, and the data is never committed.
+#
+# FRESH BUILD BY DEFAULT (wipe-before-generate):
+#   A plain run recreates the `godotnakama-docs` collection first, so
+#   there is no partial state from an interrupted earlier run, and
+#   re-ingests every source. Pass --resume to keep the existing
+#   collection and skip sources already done (recorded in
+#   $RAG_DIR/state/done-<slug>). Pass --only <slug> to re-ingest a
+#   single source into the existing collection (no wipe; chunks are
+#   upserted by deterministic IDs, so re-running a source replaces its
+#   chunks — a file that shrank may leave orphan chunks behind; run a
+#   full build for a fully clean state).
 #
 # HOW LONG IT TAKES (honest):
-#   Hours. mnem 0.1.3 loads the whole graph on every invocation, and the
-#   earlier run averaged ~12 minutes per ingest call on a 1.5-CPU VM; this
-#   script makes roughly 30 mnem calls (one per source, plus one final
-#   reindex). On a faster machine it is quicker, but plan for several
-#   hours. Run it in the background:
+#   Unmeasured for the full corpus. The bulk is Ollama embedding of
+#   ~2,000 files; on Bryan's machine (GPU) that should be far faster
+#   than the hours the previous build took, but run it in the background
+#   anyway:
 #       nohup bash docs/build-rag.sh > /tmp/build-rag.out 2>&1 &
-#   It is idempotent and resumable: completed sources are recorded in
-#   $RAG_DIR/state/done-<slug> and skipped on re-run; re-running after an
-#   interruption resumes where it left off. Pass --force to redo everything
-#   (the graph itself is kept; re-ingesting unchanged files is a no-op in
-#   mnem — same bytes produce the same commit IDs).
 #
-# Requirements: git, curl, tar, sha256sum.
-# Runs inside the GodotNakama devcontainer. Do NOT run it without network
-# access: the first run downloads the mnem binary (~23 MB), the embedder
-# model (~92 MB) and all documentation sources.
+# Requirements: git, curl, tar, sha256sum, python3.
+# Runs inside the GodotNakama devcontainer. Do NOT run it without
+# network access: the first run downloads Qdrant (~35 MB), all
+# documentation sources, and (if missing) the Ollama embedding model
+# (~274 MB, pulled from the Ollama server).
 #
 # This script exists so the ingest does NOT run on the maintainer's VM:
 # it is written for the devcontainer on Bryan's machine, not for any
 # VM-local paths. See also AGENTS.md ("Docs (RAG)").
+#
+# TESTING OVERRIDE (not the production path): RAG_EMBEDDER=onnx uses a
+# local all-MiniLM-L6-v2 ONNX model (384-dim, CPU) instead of Ollama, so
+# the Qdrant + chunking + staging path can be smoke-tested on a machine
+# without Ollama. It needs the Xenova model files in
+# ~/.cache/huggingface (same layout the old setup pre-seeded) and installs
+# onnxruntime + tokenizers + numpy into the venv.
 set -uo pipefail
 
 # ---------------------------------------------------------------- config ---
-MNEM_VERSION="0.1.3"
-MNEM_TARBALL_URL="https://github.com/Uranid/mnem/releases/download/v0.1.3/mnem-x86_64-unknown-linux-gnu.tar.gz"
-MNEM_TARBALL_SHA256="bc6d69a99322f474ee3aac7b6cee66061e5fcfaeae7387577eef7220e89b1e9d"
-# v0.1.3 is the newest release with a Linux tarball (verified 2026-11-27:
-# v0.1.6 ships only a Windows binary; there is no v0.1.7 release tag).
-# See the mnem skill for the full caveat.
+QDRANT_VERSION="1.20.2"
+QDRANT_TARBALL_URL="https://github.com/qdrant/qdrant/releases/download/v1.20.2/qdrant-x86_64-unknown-linux-musl.tar.gz"
+QDRANT_TARBALL_SHA256="7c3e956b97830a9faa6391540330380c2fa4aa2f92df99bd8d1880a703b922af"
+# musl static build: no glibc requirement (the GNU build needs glibc 2.43;
+# the PoC verified the musl build runs on this VM). Tarball contains a
+# single top-level `qdrant` binary. Qdrant publishes no .sha256 file for
+# this asset; the hash above is the sha256 of the v1.20.2 release download
+# measured 2026-11-29 (the extracted binary matches the PoC binary
+# byte-for-byte). Re-runs verify the download against it.
+QDRANT_URL="${QDRANT_URL:-http://localhost:6333}"
+COLLECTION="godotnakama-docs"
 
-HF_MODEL_URL="https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx"
-HF_TOKENIZER_URL="https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/tokenizer.json"
+OLLAMA_MODEL="nomic-embed-text"   # 768-dim, GPU-accelerated via Ollama
+# Ollama runs on the Windows host; from inside the devcontainer it is
+# reachable at host.docker.internal, with localhost as fallback.
+OLLAMA_URLS=("${OLLAMA_URL:-}" "http://host.docker.internal:11434" "http://localhost:11434")
+OLLAMA_URL=""
+
+EMBEDDER="${RAG_EMBEDDER:-ollama}"  # ollama (production) | onnx (testing only)
+if [ "$EMBEDDER" = "onnx" ]; then EMBED_DIMS=384; else EMBED_DIMS=768; fi
 
 # Pinned commits (HEAD as of 2026-11-29, verified with `git ls-remote`).
 # godot-docs / nakama-docs are the commits ingested in step 5 of the setup.
@@ -82,17 +111,29 @@ TESTCONTAINERS_GO_TAG="v0.44.0" # tag SHA 007bd6b1407fe3f2ab9487479e8bd841e16a1c
 AWS_SDK_GO_V2_SHA="314124203762b91e652035352c59b22dc6edfd8d"
 
 RAG_DIR="${RAG_DIR:-$HOME/.godotnakama-rag}"
-GRAPH="$RAG_DIR/graph"
+QDRANT_DATA="$RAG_DIR/qdrant-data"
+QDRANT_BIN_DIR="$RAG_DIR/bin"
+QDRANT_BIN="$QDRANT_BIN_DIR/qdrant"
+VENV="$RAG_DIR/venv"
 SOURCES_DIR="$RAG_DIR/sources"
 STAGE_DIR="$RAG_DIR/staging"
 STATE_DIR="$RAG_DIR/state"
 LOG_DIR="$RAG_DIR/logs"
-MNEM="${MNEM_BIN:-$HOME/.local/bin/mnem}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PATH="$HOME/.local/bin:$PATH"
+# qdrant-client (httpx) breaks on bracketed IPv6 entries in NO_PROXY
+# (PoC gotcha: `Invalid port: ':1]'`). Keep proxy bypass minimal.
+export NO_PROXY=localhost,127.0.0.1
+export no_proxy=localhost,127.0.0.1
 
+RESUME=0
+ONLY=""
 FORCE=0
 FAILED_COUNT=0
 RAN_ANYTHING=0
+PY="python3"
+
+SOURCES_LIST="godot-docs nakama-docs nakamaclient di testcontainers-net backtrace discordrpc testsdk xunit-runner-vs xunit gd-plug gut aseprite-wizard nakama-runtime do ttlcache ark ark-serde ark-tools testify testcontainers-go s3"
 
 mkdir -p "$STATE_DIR" "$LOG_DIR"
 LOG_FILE="$LOG_DIR/build-rag-$(date -u +%Y%m%d-%H%M%S).log"
@@ -117,7 +158,7 @@ run_source() {
   # run_source <slug> <function...>: skip if done, else run, mark done on success.
   local slug="$1"; shift
   if done_ok "$slug" && [ "$FORCE" -eq 0 ]; then
-    log "[$slug] already done (skip; use --force to redo)"
+    log "[$slug] already done (skip; use --resume to redo, or a plain run for a fresh build)"
     return 0
   fi
   log "=== [$slug] start ==="
@@ -133,72 +174,146 @@ run_source() {
   return 1
 }
 
-# --- mnem install: pinned v0.1.3 release binary, sha256-verified.
-# Layout replicates the working install: binary at ~/.local/bin/mnem with
-# the onnxruntime lib in ~/.local/bin/mnem-lib/.
-install_mnem() {
-  if [ -x "$MNEM" ] && [ "$("$MNEM" --version 2>/dev/null)" = "mnem $MNEM_VERSION" ]; then
-    log "mnem $MNEM_VERSION already installed at $MNEM"
+# --- Qdrant install: pinned v1.20.2 musl static binary, sha256-verified.
+install_qdrant() {
+  if [ -x "$QDRANT_BIN" ] && [ "$("$QDRANT_BIN" --version 2>/dev/null | awk '{print $2}')" = "$QDRANT_VERSION" ]; then
+    log "qdrant $QDRANT_VERSION already installed at $QDRANT_BIN"
     return 0
   fi
-  log "installing mnem $MNEM_VERSION ..."
+  log "installing qdrant $QDRANT_VERSION ..."
   local tmp
   tmp=$(mktemp -d)
-  curl -fsSL --retry 2 --max-time 300 -o "$tmp/mnem.tar.gz" "$MNEM_TARBALL_URL" || {
-    log "ERROR: download failed: $MNEM_TARBALL_URL"; rm -rf "$tmp"; return 1; }
-  curl -fsSL --retry 2 --max-time 30 -o "$tmp/mnem.tar.gz.sha256" "${MNEM_TARBALL_URL}.sha256" || {
-    log "ERROR: sha256 download failed"; rm -rf "$tmp"; return 1; }
-  ( cd "$tmp" && echo "$MNEM_TARBALL_SHA256  mnem.tar.gz" | sha256sum -c - ) >>"$LOG_FILE" 2>&1 || {
-    log "ERROR: sha256 mismatch for mnem $MNEM_VERSION"; rm -rf "$tmp"; return 1; }
-  tar xzf "$tmp/mnem.tar.gz" -C "$tmp" || { log "ERROR: extract failed"; rm -rf "$tmp"; return 1; }
-  mkdir -p "$HOME/.local/bin" "$HOME/.local/bin/mnem-lib"
-  cp "$tmp/mnem-x86_64-unknown-linux-gnu/bin/mnem" "$HOME/.local/bin/mnem"
-  cp "$tmp/mnem-x86_64-unknown-linux-gnu/lib/libonnxruntime.so.1.20.1" "$HOME/.local/bin/mnem-lib/"
-  chmod +x "$HOME/.local/bin/mnem"
+  curl -fsSL --retry 2 --max-time 300 -o "$tmp/qdrant.tar.gz" "$QDRANT_TARBALL_URL" || {
+    log "ERROR: download failed: $QDRANT_TARBALL_URL"; rm -rf "$tmp"; return 1; }
+  ( cd "$tmp" && echo "$QDRANT_TARBALL_SHA256  qdrant.tar.gz" | sha256sum -c - ) >>"$LOG_FILE" 2>&1 || {
+    log "ERROR: sha256 mismatch for qdrant $QDRANT_VERSION"; rm -rf "$tmp"; return 1; }
+  tar xzf "$tmp/qdrant.tar.gz" -C "$tmp" || { log "ERROR: extract failed"; rm -rf "$tmp"; return 1; }
+  mkdir -p "$QDRANT_BIN_DIR"
+  cp "$tmp/qdrant" "$QDRANT_BIN"
+  chmod +x "$QDRANT_BIN"
   rm -rf "$tmp"
-  [ "$("$MNEM" --version 2>/dev/null)" = "mnem $MNEM_VERSION" ] || {
-    log "ERROR: installed mnem does not report $MNEM_VERSION"; return 1; }
-  log "mnem $MNEM_VERSION installed"
-  "$MNEM" doctor >>"$LOG_FILE" 2>&1 || log "WARN: 'mnem doctor' reported problems (see log)"
+  [ "$("$QDRANT_BIN" --version 2>/dev/null | awk '{print $2}')" = "$QDRANT_VERSION" ] || {
+    log "ERROR: installed qdrant does not report $QDRANT_VERSION"; return 1; }
+  log "qdrant $QDRANT_VERSION installed"
   return 0
 }
 
-# --- embedder: the bundled MiniLM model is NOT in the binary; mnem
-# downloads ~92 MB from HuggingFace on first use. Pre-seed it so a
-# restricted first run still works; failure here is a warning, not fatal —
-# mnem will try its own download, and the final verification will fail
-# loudly if retrieval ends up empty (mock embedder).
-preseed_embedder() {
-  local cache="$HOME/.cache/huggingface/hub/models--Xenova--all-MiniLM-L6-v2/resolve/main"
-  mkdir -p "$cache/onnx"
-  if [ -s "$cache/onnx/model.onnx" ] && [ -s "$cache/tokenizer.json" ]; then
-    log "embedder model already cached"
+qdrant_ready() {
+  curl -fsS --max-time 3 "$QDRANT_URL/readyz" >/dev/null 2>&1 || \
+    curl -fsS --max-time 3 "$QDRANT_URL/" >/dev/null 2>&1
+}
+
+# --- Qdrant server: reuse one already listening on 6333, else start our
+# own in the background (data under $QDRANT_DATA). It is left running at
+# the end on purpose — queries hit the warm server. PID is recorded in
+# $RAG_DIR/qdrant.pid when this script started it.
+ensure_qdrant() {
+  if qdrant_ready; then
+    log "qdrant already listening at $QDRANT_URL (reusing it; leaving it running)"
     return 0
   fi
-  log "pre-seeding MiniLM embedder model (~92 MB) ..."
-  curl -fsSL --retry 2 --max-time 600 -o "$cache/onnx/model.onnx" "$HF_MODEL_URL" 2>>"$LOG_FILE" || {
-    log "WARN: could not pre-seed model.onnx — mnem will try its own download on first use"
-    return 0; }
-  curl -fsSL --retry 2 --max-time 120 -o "$cache/tokenizer.json" "$HF_TOKENIZER_URL" 2>>"$LOG_FILE" || {
-    log "WARN: could not pre-seed tokenizer.json — mnem will try its own download on first use"
-    return 0; }
-  log "embedder model pre-seeded"
+  log "starting qdrant $QDRANT_VERSION (data: $QDRANT_DATA) ..."
+  mkdir -p "$QDRANT_DATA"
+  QDRANT__STORAGE__STORAGE_PATH="$QDRANT_DATA" nohup "$QDRANT_BIN" > "$LOG_DIR/qdrant.log" 2>&1 &
+  echo $! > "$RAG_DIR/qdrant.pid"
+  local i
+  for i in $(seq 1 60); do
+    if qdrant_ready; then
+      log "qdrant up at $QDRANT_URL (pid $(cat "$RAG_DIR/qdrant.pid"))"
+      return 0
+    fi
+    sleep 1
+  done
+  log "ERROR: qdrant did not become ready in 60s (see $LOG_DIR/qdrant.log)"
+  return 1
+}
+
+# --- Python deps: a venv under $RAG_DIR (qdrant-client for the ingest /
+# query helpers; plus onnxruntime + tokenizers + numpy only for the
+# RAG_EMBEDDER=onnx test path). Falls back to --user packages if venv
+# creation fails.
+ensure_venv() {
+  local reqs="qdrant-client"
+  [ "$EMBEDDER" = "onnx" ] && reqs="$reqs onnxruntime tokenizers numpy"
+  if [ -x "$VENV/bin/python" ]; then
+    PY="$VENV/bin/python"
+  elif python3 -m venv "$VENV" >>"$LOG_FILE" 2>&1; then
+    PY="$VENV/bin/python"
+  else
+    log "WARN: python venv unavailable, installing deps with --user into system python3"
+    PY="python3"
+  fi
+  log "installing python deps ($reqs) ..."
+  # shellcheck disable=SC2086
+  "$PY" -m pip install -q $reqs >>"$LOG_FILE" 2>&1 || {
+    log "ERROR: pip install failed ($reqs)"; return 1; }
   return 0
 }
 
-# --- graph init. NOTE: `mnem -R <dir> init` IGNORES -R (verified
-# 2026-11-29: it initialised $HOME/.mnem instead) — init must run with
-# the graph dir as the working directory.
-init_graph() {
-  mkdir -p "$GRAPH"
-  if [ -d "$GRAPH/.mnem" ]; then
-    log "graph already initialised at $GRAPH"
+# --- Ollama: find a reachable server, ensure the embedding model is
+# present (pull it if missing). Skipped for RAG_EMBEDDER=onnx.
+ensure_ollama() {
+  local u
+  for u in "${OLLAMA_URLS[@]}"; do
+    [ -n "$u" ] || continue
+    if curl -fsS --max-time 5 "$u/api/tags" >/dev/null 2>&1; then
+      OLLAMA_URL="$u"
+      break
+    fi
+  done
+  if [ -z "$OLLAMA_URL" ]; then
+    log "ERROR: no Ollama server reachable (tried: host.docker.internal:11434, localhost:11434)."
+    log "ERROR: Ollama must be running on the host. Override with OLLAMA_URL=http://host:11434"
+    return 1
+  fi
+  log "ollama reachable at $OLLAMA_URL"
+  if curl -fsS --max-time 10 "$OLLAMA_URL/api/tags" 2>>"$LOG_FILE" | grep -q "$OLLAMA_MODEL"; then
+    log "ollama model $OLLAMA_MODEL already present"
     return 0
   fi
-  log "initialising graph at $GRAPH ..."
-  ( cd "$GRAPH" && "$MNEM" init ) >>"$LOG_FILE" 2>&1 || {
-    log "ERROR: mnem init failed"; return 1; }
-  log "graph initialised"
+  log "pulling ollama model $OLLAMA_MODEL (~274 MB) ..."
+  if ! curl -fsSL --max-time 900 -X POST "$OLLAMA_URL/api/pull" \
+      -H 'Content-Type: application/json' \
+      -d "{\"model\":\"$OLLAMA_MODEL\",\"stream\":false}" 2>>"$LOG_FILE" | grep -q '"status":"success"'; then
+    log "ERROR: ollama pull failed for $OLLAMA_MODEL"
+    return 1
+  fi
+  log "ollama model $OLLAMA_MODEL ready"
+  return 0
+}
+
+# --- Collection: recreate it (wipe-before-generate). Called at start
+# unless --resume or --only.
+reset_collection() {
+  log "recreating collection $COLLECTION (fresh build; $EMBED_DIMS-dim $EMBEDDER embeddings) ..."
+  curl -fsS --max-time 30 -X DELETE "$QDRANT_URL/collections/$COLLECTION" >>"$LOG_FILE" 2>&1 || true
+  local code
+  code=$(curl -sS --max-time 30 -o "$LOG_DIR/.curl-out" -w "%{http_code}" -X PUT \
+    "$QDRANT_URL/collections/$COLLECTION" -H 'Content-Type: application/json' \
+    -d "{\"vectors\":{\"size\":$EMBED_DIMS,\"distance\":\"Cosine\"}}") || {
+    log "ERROR: collection create request failed"; return 1; }
+  [ "$code" = "200" ] || { log "ERROR: collection create returned HTTP $code"; return 1; }
+  # Qdrant silently ignores unknown fields (e.g. `vectors_config` instead
+  # of `vectors`) and creates a vector-less collection that still returns
+  # 200 — verify the vectors config actually landed.
+  if ! curl -fsS --max-time 30 "$QDRANT_URL/collections/$COLLECTION" 2>>"$LOG_FILE" | \
+      python3 -c "import json,sys; v=json.load(sys.stdin)['result']['config']['params']['vectors']; exit(0 if v else 1)"; then
+    log "ERROR: collection $COLLECTION has no vectors config after create"
+    return 1
+  fi
+  log "collection $COLLECTION ready"
+  return 0
+}
+
+# --- ingest one staging dir into Qdrant via docs/rag-ingest.py.
+ingest_stage() {
+  local slug="$1" dir="$2"
+  log "ingest stage $slug: $dir"
+  "$PY" "$SCRIPT_DIR/rag-ingest.py" --source-dir "$dir" --source-slug "$slug" \
+    --collection "$COLLECTION" --qdrant-url "$QDRANT_URL" \
+    --embedder "$EMBEDDER" --ollama-url "$OLLAMA_URL" --ollama-model "$OLLAMA_MODEL" \
+    >>"$LOG_FILE" 2>&1 || { log "ERROR: ingest failed for $slug"; return 1; }
+  log "ingest stage $slug OK"
   return 0
 }
 
@@ -246,7 +361,7 @@ print("\n".join(l for l in lines if l))
 
 # --- fetch a docs web page (pkg.go.dev, learn.microsoft.com, xunit.net,
 # golang.testcontainers.org) as plain text into <out>. Full page text is
-# ingested; mnem chunks it. Returns 1 (warn, not fatal) on fetch failure.
+# ingested; the ingest step chunks it. Returns 1 (warn, not fatal) on fetch failure.
 fetch_text() {
   local url="$1" out="$2"
   local tmp="${out}.html"
@@ -296,12 +411,11 @@ clone_at() {
 }
 
 # --- stage doc files only (.md/.rst/.txt), never whole repo checkouts:
-# ingest aborts the WHOLE batch on one bad file, and package.json-style
-# files get parsed as chat JSON and break it (verified step 5).
+# only doc files are embedded (package.json-style files are not docs).
 stage_rst_as_txt() {
   # stage_rst_as_txt <repo-dir> <stage-dir>: .rst as byte-identical .txt
-  # copies (mnem 0.1.3 recursive ingest does NOT see .rst, only
-  # .md/.txt/.json) plus every .md file as-is.
+  # copies (the ingest step only reads .md/.txt, not .rst) plus every .md
+  # file as-is.
   local src="$1" stage="$2"
   mkdir -p "$stage"
   ( cd "$src" && find . -path ./.git -prune -o -type f -name '*.rst' -print | sort ) | \
@@ -355,105 +469,6 @@ split_h2() {
   log "split $file into $(find "$outdir" -type f | wc -l) sections"
 }
 
-split_halves() {
-  # split_halves <file> <outdir>: two halves at a line boundary.
-  local file="$1" outdir="$2"
-  local ext="${file##*.}"
-  mkdir -p "$outdir"
-  local total half
-  total=$(wc -l < "$file")
-  half=$(( (total + 1) / 2 ))
-  head -n "$half" "$file" > "$outdir/part1.$ext"
-  tail -n +"$((half + 1))" "$file" > "$outdir/part2.$ext"
-}
-
-ingest_file_simple() {
-  # Single attempt, no split retry. Returns 1 on failure.
-  local file="$1" slug="$2"
-  "$MNEM" -R "$GRAPH" ingest "$file" --no-embed -m "ingest $slug: $(basename "$file")" >>"$LOG_FILE" 2>&1
-}
-
-ingest_file_safe() {
-  # ingest_file_safe <slug> <file>: one file; on a 0.1.3 extractor panic
-  # (exit 101) split in halves and retry each half; a half that still
-  # panics is skipped and logged (docs stay incomplete for that file).
-  local slug="$1" file="$2"
-  if ingest_file_simple "$file" "$slug"; then
-    return 0
-  fi
-  local rc=$?
-  if [ "$rc" -eq 101 ]; then
-    log "WARN: ingest panicked (exit 101) for $file — splitting in halves and retrying"
-    local halves_dir="$STAGE_DIR/.split/$(echo "$slug-$(basename "$file")" | tr '/' '_')"
-    rm -rf "$halves_dir"
-    split_halves "$file" "$halves_dir"
-    local ok=0
-    ingest_file_simple "$halves_dir/part1.${file##*.}" "$slug" || ok=1
-    ingest_file_simple "$halves_dir/part2.${file##*.}" "$slug" || ok=1
-    if [ "$ok" -eq 0 ]; then return 0; fi
-    log "WARN: split halves still failing for $file — SKIPPING (see $STATE_DIR/skipped.log)"
-    echo "$slug: $file" >> "$STATE_DIR/skipped.log"
-    return 1
-  fi
-  log "WARN: ingest failed (exit $rc) for $file — SKIPPING"
-  echo "$slug: $file" >> "$STATE_DIR/skipped.log"
-  return 1
-}
-
-ingest_dir() {
-  # ingest_dir <slug> <dir>: recursive ingest of a staging dir; on failure
-  # fall back to per-file ingest so one bad file cannot abort the batch.
-  # Returns 0 if anything was ingested, 1 if nothing was.
-  local slug="$1" dir="$2"
-  log "ingest dir $slug: $dir"
-  if "$MNEM" -R "$GRAPH" ingest "$dir" --recursive --no-embed -m "ingest $slug" >>"$LOG_FILE" 2>&1; then
-    log "ingest dir $slug OK"
-    return 0
-  fi
-  local rc=$?
-  log "WARN: ingest dir $slug failed (exit $rc) — falling back to per-file ingest"
-  local f ok=0 failed=0
-  while IFS= read -r -d '' f; do
-    if ingest_file_safe "$slug" "$f"; then ok=1; else failed=1; fi
-  done < <(find "$dir" -type f \( -name '*.md' -o -name '*.txt' \) -print0 | sort -z)
-  if [ "$ok" -eq 1 ]; then
-    log "ingest dir $slug: per-file fallback ingested at least one file (some files may be skipped: $STATE_DIR/skipped.log)"
-    return 0
-  fi
-  log "ERROR: ingest dir $slug: nothing ingested"
-  return 1
-}
-
-ingest_chunks() {
-  # ingest_chunks <slug> <src-subdir> <nchunks>: split the sorted file list
-  # of a large subdir into N line-chunks and ingest each chunk dir
-  # separately (used for godot-docs classes/ and tutorials/).
-  local slug="$1" src="$2" n="$3"
-  local list="$STATE_DIR/.${slug}-list.txt"
-  ( cd "$src" && find . -type f \( -name '*.md' -o -name '*.txt' \) | sort ) > "$list"
-  local total
-  total=$(wc -l < "$list")
-  if [ "$total" -eq 0 ]; then log "no files for $slug (skipping)"; return 0; fi
-  local tmp
-  tmp=$(mktemp -d)
-  split -n "l/$n" --numeric-suffixes=1 --suffix-length=2 "$list" "$tmp/chunk-"
-  local chunk_list chunk_dir failed=0 nn rel
-  for chunk_list in "$tmp"/chunk-*; do
-    nn=${chunk_list##*-}
-    chunk_dir="$STATE_DIR/.${slug}-chunk-${nn}"
-    rm -rf "$chunk_dir"; mkdir -p "$chunk_dir"
-    while IFS= read -r rel; do
-      rel=${rel#./}
-      [ -n "$rel" ] || continue
-      mkdir -p "$chunk_dir/$(dirname "$rel")"
-      cp "$src/$rel" "$chunk_dir/$rel"
-    done < "$chunk_list"
-    [ -n "$(find "$chunk_dir" -type f | head -1)" ] || continue
-    ingest_dir "${slug}-${nn}" "$chunk_dir" || failed=1
-  done
-  rm -rf "$tmp"
-  return $failed
-}
 
 # ------------------------------------------------------------- sources ----
 # Each src_* function stages then ingests one source and returns 0/1.
@@ -463,20 +478,10 @@ src_godot_docs() {
   local clone="$SOURCES_DIR/godot-docs" stage="$STAGE_DIR/godot-docs"
   clone_at "https://github.com/godotengine/godot-docs.git" "$clone" "$GODOT_DOCS_SHA" || return 1
   stage_rst_as_txt "$clone" "$stage"
-  # Top-level files (root .rst/.md) first.
-  local root="$STAGE_DIR/godot-docs-root"
-  rm -rf "$root"; mkdir -p "$root"
-  find "$stage" -maxdepth 1 -type f \( -name '*.md' -o -name '*.txt' \) -exec cp {} "$root/" \;
-  ingest_dir "godot-docs-root" "$root" || return 1
-  # One batch per top-level section; classes/ and tutorials/ are too big
-  # for one ingest, so they are split into 8 and 3 chunks respectively
-  # (same split as step 5 of the setup).
-  local d
-  for d in about community engine_details getting_started; do
-    [ -d "$stage/$d" ] && { ingest_dir "godot-docs-$d" "$stage/$d" || return 1; }
-  done
-  ingest_chunks "godot-docs-classes" "$stage/classes" 8 || return 1
-  ingest_chunks "godot-docs-tutorials" "$stage/tutorials" 3 || return 1
+  # One ingest call for the whole staged tree (Qdrant upserts handle
+  # thousands of points; the per-section/per-chunk splitting of the old
+  # build is no longer needed).
+  ingest_stage "godot-docs" "$stage" || return 1
   return 0
 }
 
@@ -484,14 +489,14 @@ src_nakama_docs() {
   local clone="$SOURCES_DIR/nakama-docs" stage="$STAGE_DIR/nakama-docs"
   clone_at "https://github.com/heroiclabs/nakama-docs.git" "$clone" "$NAKAMA_DOCS_SHA" || return 1
   stage_md_except "$clone" "$stage" "docs/nakama/guides/gamesparks-migration.md"
-  ingest_dir "nakama-docs" "$stage" || return 1
-  # gamesparks-migration.md panics the 0.1.3 entity extractor as one file:
-  # split it on '## ' headings first (13 sections + preamble; step 5 used
-  # 8 section files for the first part and one file for the rest).
+  ingest_stage "nakama-docs" "$stage" || return 1
+  # gamesparks-migration.md is split on '## ' headings first (13 sections
+  # + preamble; kept from the previous build: small files, stable chunk
+  # boundaries).
   local split="$STAGE_DIR/nakama-docs-gamesparks-split"
   rm -rf "$split"
   split_h2 "$clone/docs/nakama/guides/gamesparks-migration.md" "$split"
-  ingest_dir "nakama-docs-gamesparks" "$split" || return 1
+  ingest_stage "nakama-docs-gamesparks" "$split" || return 1
   return 0
 }
 
@@ -500,7 +505,7 @@ src_nakamaclient() {
   clone_at "https://github.com/heroiclabs/nakama-dotnet.git" "$clone" "$NAKAMA_DOTNET_SHA" || return 1
   mkdir -p "$stage"
   cp "$clone/README.md" "$stage/" || return 1
-  ingest_dir "nakamaclient" "$stage" || return 1
+  ingest_stage "nakamaclient" "$stage" || return 1
   return 0
 }
 
@@ -509,7 +514,7 @@ src_di() {
   mkdir -p "$stage"
   fetch_text "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection" "$stage/dependency-injection-overview.txt" || return 1
   fetch_text "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection-guidelines" "$stage/dependency-injection-guidelines.txt" || return 1
-  ingest_dir "di" "$stage" || return 1
+  ingest_stage "di" "$stage" || return 1
   return 0
 }
 
@@ -523,7 +528,7 @@ src_testcontainers_net() {
     mkdir -p "$stage/docs/$(dirname "$rel")"
     cp "$clone/docs/$rel" "$stage/docs/$rel"
   done
-  ingest_dir "testcontainers-net" "$stage" || return 1
+  ingest_stage "testcontainers-net" "$stage" || return 1
   return 0
 }
 
@@ -532,7 +537,7 @@ src_backtrace() {
   clone_at "https://github.com/backtrace-labs/backtrace-csharp.git" "$clone" "$BACKTRACE_SHA" || return 1
   mkdir -p "$stage"
   cp "$clone/README.md" "$stage/" || return 1
-  ingest_dir "backtrace" "$stage" || return 1
+  ingest_stage "backtrace" "$stage" || return 1
   return 0
 }
 
@@ -546,7 +551,7 @@ src_discordrpc() {
     mkdir -p "$stage/articles/$(dirname "$rel")"
     cp "$clone/Docfx/articles/$rel" "$stage/articles/$rel"
   done
-  ingest_dir "discordrpc" "$stage" || return 1
+  ingest_stage "discordrpc" "$stage" || return 1
   return 0
 }
 
@@ -559,7 +564,7 @@ src_testsdk() {
   cp "$clone/docs/architecture/mtp.md" "$stage/mtp-architecture.md" || return 1
   fetch_text "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-microsoft-testing-platform-intro" "$stage/mtp-intro.txt" || return 1
   fetch_text "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-microsoft-testing-platform-run-and-debug" "$stage/mtp-run-and-debug.txt" || return 1
-  ingest_dir "testsdk" "$stage" || return 1
+  ingest_stage "testsdk" "$stage" || return 1
   return 0
 }
 
@@ -568,7 +573,7 @@ src_xunit_runner_vs() {
   clone_at "https://github.com/xunit/visualstudio.xunit.git" "$clone" "$XUNIT_RUNNER_VS_SHA" || return 1
   mkdir -p "$stage"
   cp "$clone/README.md" "$stage/" || return 1
-  ingest_dir "xunit-runner-vs" "$stage" || return 1
+  ingest_stage "xunit-runner-vs" "$stage" || return 1
   return 0
 }
 
@@ -579,7 +584,7 @@ src_xunit() {
   cp "$clone/README.md" "$stage/xunit-readme.md" || return 1
   fetch_text "https://xunit.net/docs/getting-started/v3/getting-started" "$stage/xunit-v3-getting-started.txt" || return 1
   fetch_text "https://xunit.net/docs/getting-started/v3/microsoft-testing-platform" "$stage/xunit-v3-mtp.txt" || return 1
-  ingest_dir "xunit" "$stage" || return 1
+  ingest_stage "xunit" "$stage" || return 1
   return 0
 }
 
@@ -588,7 +593,7 @@ src_gdplug() {
   clone_at "https://github.com/imjp94/gd-plug.git" "$clone" "$GDPLUG_SHA" || return 1
   mkdir -p "$stage"
   cp "$clone/README.md" "$clone/CHANGELOG.md" "$stage/" || return 1
-  ingest_dir "gd-plug" "$stage" || return 1
+  ingest_stage "gd-plug" "$stage" || return 1
   return 0
 }
 
@@ -597,8 +602,6 @@ src_gut() {
   clone_at "https://github.com/bitwes/Gut.git" "$clone" "$GUT_SHA" || return 1
   mkdir -p "$stage"
   cp "$clone/README.md" "$clone/GODOT_4_README.md" "$clone/CHANGES.md" "$stage/" || return 1
-  # CHANGES.md panicked the 0.1.3 extractor in the earlier run; ingest_dir
-  # falls back to per-file ingest and ingest_file_safe splits on panic.
   ( cd "$clone/documentation/docs" && find . -type f \( -name '*.md' -o -name '*.rst' \) | sort ) | while IFS= read -r rel; do
     rel=${rel#./}
     mkdir -p "$stage/docs/$(dirname "$rel")"
@@ -608,7 +611,7 @@ src_gut() {
       cp "$clone/documentation/docs/$rel" "$stage/docs/$rel"
     fi
   done
-  ingest_dir "gut" "$stage" || return 1
+  ingest_stage "gut" "$stage" || return 1
   return 0
 }
 
@@ -617,14 +620,12 @@ src_aseprite_wizard() {
   clone_at "https://github.com/viniciusgerevini/godot-aseprite-wizard.git" "$clone" "$ASEPRITE_WIZARD_SHA" || return 1
   mkdir -p "$stage"
   cp "$clone/README.md" "$clone/CHANGELOG.md" "$stage/" || return 1
-  # CHANGELOG.md panicked the 0.1.3 extractor in the earlier run (byte
-  # index 81); same per-file/split fallback as for Gut applies.
   ( cd "$clone/docs/en" && find . -type f -name '*.md' | sort ) | while IFS= read -r rel; do
     rel=${rel#./}
     mkdir -p "$stage/docs-en/$(dirname "$rel")"
     cp "$clone/docs/en/$rel" "$stage/docs-en/$rel"
   done
-  ingest_dir "aseprite-wizard" "$stage" || return 1
+  ingest_stage "aseprite-wizard" "$stage" || return 1
   return 0
 }
 
@@ -634,7 +635,7 @@ src_nakama_runtime() {
   mkdir -p "$stage"
   cp "$clone/README.md" "$stage/nakama-common-readme.md" || return 1
   fetch_text "https://pkg.go.dev/github.com/heroiclabs/nakama-common/runtime" "$stage/pkg-go-dev-nakama-common-runtime.txt" || return 1
-  ingest_dir "nakama-runtime" "$stage" || return 1
+  ingest_stage "nakama-runtime" "$stage" || return 1
   return 0
 }
 
@@ -644,7 +645,7 @@ src_do() {
   mkdir -p "$stage"
   cp "$clone/README.md" "$stage/" || return 1
   fetch_text "https://pkg.go.dev/github.com/samber/do/v2" "$stage/pkg-go-dev-samber-do-v2.txt" || return 1
-  ingest_dir "do" "$stage" || return 1
+  ingest_stage "do" "$stage" || return 1
   return 0
 }
 
@@ -654,7 +655,7 @@ src_ttlcache() {
   mkdir -p "$stage"
   cp "$clone/README.md" "$stage/" || return 1
   fetch_text "https://pkg.go.dev/github.com/jellydator/ttlcache/v3" "$stage/pkg-go-dev-ttlcache-v3.txt" || return 1
-  ingest_dir "ttlcache" "$stage" || return 1
+  ingest_stage "ttlcache" "$stage" || return 1
   return 0
 }
 
@@ -664,7 +665,7 @@ src_ark() {
   mkdir -p "$stage"
   cp "$clone/README.md" "$stage/" || return 1
   fetch_text "https://pkg.go.dev/github.com/mlange-42/ark/ecs" "$stage/pkg-go-dev-ark-ecs.txt" || return 1
-  ingest_dir "ark" "$stage" || return 1
+  ingest_stage "ark" "$stage" || return 1
   return 0
 }
 
@@ -674,7 +675,7 @@ src_ark_serde() {
   mkdir -p "$stage"
   cp "$clone/README.md" "$stage/" || return 1
   fetch_text "https://pkg.go.dev/github.com/mlange-42/ark-serde" "$stage/pkg-go-dev-ark-serde.txt" || return 1
-  ingest_dir "ark-serde" "$stage" || return 1
+  ingest_stage "ark-serde" "$stage" || return 1
   return 0
 }
 
@@ -688,7 +689,7 @@ src_ark_tools() {
   for sub in app system observer reporter resource; do
     fetch_text "https://pkg.go.dev/github.com/mlange-42/ark-tools/$sub" "$stage/pkg-go-dev-ark-tools-$sub.txt" || return 1
   done
-  ingest_dir "ark-tools" "$stage" || return 1
+  ingest_stage "ark-tools" "$stage" || return 1
   return 0
 }
 
@@ -702,7 +703,7 @@ src_testify() {
   for sub in assert mock suite; do
     fetch_text "https://pkg.go.dev/github.com/stretchr/testify/$sub@v1.12.1" "$stage/pkg-go-dev-testify-$sub.txt" || return 1
   done
-  ingest_dir "testify" "$stage" || return 1
+  ingest_stage "testify" "$stage" || return 1
   return 0
 }
 
@@ -713,7 +714,7 @@ src_testcontainers_go() {
   cp "$clone/README.md" "$clone/docs/quickstart.md" "$stage/" || return 1
   fetch_text "https://pkg.go.dev/github.com/testcontainers/testcontainers-go@v0.44.0" "$stage/pkg-go-dev-testcontainers-go.txt" || return 1
   fetch_text "https://golang.testcontainers.org/quickstart/" "$stage/testcontainers-go-quickstart.txt" || return 1
-  ingest_dir "testcontainers-go" "$stage" || return 1
+  ingest_stage "testcontainers-go" "$stage" || return 1
   return 0
 }
 
@@ -724,124 +725,171 @@ src_s3() {
   curl -fsSL --retry 2 --max-time 60 -o "$stage/aws-sdk-go-v2-readme.md" \
     "https://raw.githubusercontent.com/aws/aws-sdk-go-v2/main/README.md" 2>>"$LOG_FILE" || {
     log "WARN: aws-sdk-go-v2 README fetch failed (continuing with pkg.go.dev page only)"; }
-  ingest_dir "s3" "$stage" || return 1
+  ingest_stage "s3" "$stage" || return 1
   return 0
 }
 
+
 # --------------------------------------------------------- verification ---
 verify_retrieval() {
-  # verify_retrieval <query>: PASS if a Doc/Chunk hit appears. Sequential
-  # on purpose — never run two `mnem retrieve` in parallel (DB lock).
+  # verify_retrieval <query>: PASS if the top hit scores >= 0.3 (PoC top
+  # hits were 0.50-0.60; 0.3 is a lenient floor for "something relevant").
   local query="$1"
-  log "verify retrieve: $query"
+  log "verify search: $query"
   local out
-  out=$("$MNEM" -R "$GRAPH" retrieve "$query" 2>&1) || {
-    log "FAIL: retrieve error for: $query"; return 1; }
-  echo "$out" | head -16 | tee -a "$LOG_FILE"
-  if echo "$out" | grep -qE 'ntype: (Doc|Chunk)'; then
-    log "verify OK: Doc/Chunk hit present"
+  out=$("$PY" "$SCRIPT_DIR/query-rag.py" "$query" --collection "$COLLECTION" \
+    --qdrant-url "$QDRANT_URL" --embedder "$EMBEDDER" \
+    --ollama-url "$OLLAMA_URL" --ollama-model "$OLLAMA_MODEL" \
+    --top 3 --repeat 1 2>&1) || { log "FAIL: search error for: $query"; return 1; }
+  echo "$out" | tee -a "$LOG_FILE" | head -40
+  local top
+  top=$(echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['top_hits'][0]['score'] if d.get('top_hits') else 0)" 2>/dev/null || echo 0)
+  if python3 -c "exit(0 if float('$top') >= 0.3 else 1)" 2>/dev/null; then
+    log "verify OK: top score $top"
     return 0
   fi
-  log "FAIL: no Doc/Chunk hit for: $query"
+  log "FAIL: top score $top < 0.3 for: $query"
   return 1
+}
+
+collection_stats() {
+  log "collection stats:"
+  curl -fsS --max-time 30 "$QDRANT_URL/collections/$COLLECTION" 2>>"$LOG_FILE" | \
+    python3 -c "import json,sys; d=json.load(sys.stdin)['result']; print('points:', d.get('points_count'), '| vectors:', d.get('vectors_count'), '| status:', d.get('status'))" | tee -a "$LOG_FILE"
 }
 
 # ----------------------------------------------------------------- main ---
 usage() {
   cat <<'EOF'
-Usage: bash docs/build-rag.sh [--force] [--help]
+Usage: bash docs/build-rag.sh [--resume] [--only <slug>] [--force] [--help]
 
-Builds the GodotNakama documentation RAG graph (mnem 0.1.3) at
-$HOME/.godotnakama-rag/graph (override with RAG_DIR).
+Builds the GodotNakama documentation RAG in Qdrant at
+$HOME/.godotnakama-rag/qdrant-data (override with RAG_DIR),
+collection `godotnakama-docs`, server on http://localhost:6333.
 
-  --force   Redo every source (ignores done markers; the graph is kept).
-  --help    Show this help.
+  --resume      Keep the existing collection and skip sources already
+                done (default is a fresh build: recreate the collection
+                and re-ingest everything).
+  --only <slug> Re-ingest a single source into the existing collection
+                (no wipe). Slug must be one of: godot-docs nakama-docs
+                nakamaclient di testcontainers-net backtrace discordrpc
+                testsdk xunit-runner-vs xunit gd-plug gut aseprite-wizard
+                nakama-runtime do ttlcache ark ark-serde ark-tools testify
+                testcontainers-go s3.
+  --force       Accepted for compatibility; a plain run already rebuilds
+                everything. Use --resume to keep state instead.
+  --help        Show this help.
 
-Expected duration: several hours. Run in the background:
+Expected duration: unmeasured for the full corpus; embeddings run on
+Ollama (GPU). Run in the background:
   nohup bash docs/build-rag.sh > /tmp/build-rag.out 2>&1 &
 EOF
 }
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --force) FORCE=1; shift ;;
-    --help|-h) usage; exit 0 ;;
-    *) log "ERROR: unknown argument: $1"; usage; exit 1 ;;
-  esac
-done
+main() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --resume) RESUME=1; shift ;;
+      --only)
+        ONLY="$2"
+        case " $SOURCES_LIST " in *" $ONLY "*) ;; *) log "ERROR: unknown source slug: $ONLY"; usage; exit 1;; esac
+        shift 2 ;;
+      --force) FORCE=1; log "NOTE: --force is now the default (plain runs rebuild everything); use --resume to keep state"; shift ;;
+      --help|-h) usage; exit 0 ;;
+      *) log "ERROR: unknown argument: $1"; usage; exit 1 ;;
+    esac
+  done
 
-log "build-rag start (mnem $MNEM_VERSION, RAG_DIR=$RAG_DIR, force=$FORCE)"
-need git; need curl; need tar; need sha256sum
+  log "build-rag start (qdrant $QDRANT_VERSION, embedder=$EMBEDDER ${EMBED_DIMS}-dim, RAG_DIR=$RAG_DIR, resume=$RESUME, only=${ONLY:-all})"
+  need git; need curl; need tar; need sha256sum; need python3
 
-install_mnem || { log "FATAL: mnem install failed"; exit 1; }
-preseed_embedder
-init_graph || { log "FATAL: graph init failed"; exit 1; }
-
-mkdir -p "$SOURCES_DIR" "$STAGE_DIR"
-
-# Base docs.
-run_source "godot-docs"    src_godot_docs    || true
-run_source "nakama-docs"   src_nakama_docs   || true
-# C# libraries.
-run_source "nakamaclient"       src_nakamaclient       || true
-run_source "di"                 src_di                 || true
-run_source "testcontainers-net" src_testcontainers_net || true
-run_source "backtrace"          src_backtrace          || true
-run_source "discordrpc"         src_discordrpc         || true
-run_source "testsdk"            src_testsdk            || true
-run_source "xunit-runner-vs"    src_xunit_runner_vs    || true
-run_source "xunit"              src_xunit              || true
-# Godot addons.
-run_source "gd-plug"         src_gdplug          || true
-run_source "gut"             src_gut             || true
-run_source "aseprite-wizard" src_aseprite_wizard || true
-# Go packages.
-run_source "nakama-runtime"    src_nakama_runtime    || true
-run_source "do"                src_do                || true
-run_source "ttlcache"          src_ttlcache          || true
-run_source "ark"               src_ark               || true
-run_source "ark-serde"         src_ark_serde         || true
-run_source "ark-tools"         src_ark_tools         || true
-run_source "testify"           src_testify           || true
-run_source "testcontainers-go" src_testcontainers_go || true
-run_source "s3"                src_s3                || true
-
-# Final reindex (embeddings were deferred with --no-embed; a single
-# reindex backfills everything — this is the slowest single step, a
-# reindex of ~70 nodes took ~11 minutes in the earlier run).
-if [ "$RAN_ANYTHING" -eq 1 ] || [ "$FORCE" -eq 1 ]; then
-  log "final reindex ..."
-  if "$MNEM" -R "$GRAPH" reindex >>"$LOG_FILE" 2>&1; then
-    log "reindex OK"
+  install_qdrant || { log "FATAL: qdrant install failed"; exit 1; }
+  ensure_qdrant || { log "FATAL: qdrant start failed"; exit 1; }
+  ensure_venv || { log "FATAL: python deps failed"; exit 1; }
+  if [ "$EMBEDDER" = "ollama" ]; then
+    ensure_ollama || { log "FATAL: ollama setup failed"; exit 1; }
   else
-    log "ERROR: reindex failed"
-    FAILED_COUNT=$((FAILED_COUNT + 1))
+    log "ONNX test embedder (384-dim, CPU) — testing only, not the production path"
   fi
-else
-  log "nothing ingested this run (all sources already done) — skipping reindex"
+
+  # Fresh build: wipe the collection and the done markers. --resume keeps
+  # both; --only clears just that source's marker.
+  if [ "$RESUME" -eq 0 ] && [ -z "$ONLY" ]; then
+    reset_collection || { log "FATAL: collection reset failed"; exit 1; }
+    rm -f "$STATE_DIR"/done-*
+  elif [ -n "$ONLY" ]; then
+    rm -f "$STATE_DIR/done-$ONLY"
+  fi
+
+  mkdir -p "$SOURCES_DIR" "$STAGE_DIR"
+
+  if [ -n "$ONLY" ]; then
+    local fn="src_${ONLY//-/_}"
+    [ "$ONLY" = "gd-plug" ] && fn="src_gdplug"
+    run_source "$ONLY" "$fn" || true
+  else
+    # Base docs.
+    run_source "godot-docs"    src_godot_docs    || true
+    run_source "nakama-docs"   src_nakama_docs   || true
+    # C# libraries.
+    run_source "nakamaclient"       src_nakamaclient       || true
+    run_source "di"                 src_di                 || true
+    run_source "testcontainers-net" src_testcontainers_net || true
+    run_source "backtrace"          src_backtrace          || true
+    run_source "discordrpc"         src_discordrpc         || true
+    run_source "testsdk"            src_testsdk            || true
+    run_source "xunit-runner-vs"    src_xunit_runner_vs    || true
+    run_source "xunit"              src_xunit              || true
+    # Godot addons.
+    run_source "gd-plug"         src_gdplug          || true
+    run_source "gut"             src_gut             || true
+    run_source "aseprite-wizard" src_aseprite_wizard || true
+    # Go packages.
+    run_source "nakama-runtime"    src_nakama_runtime    || true
+    run_source "do"                src_do                || true
+    run_source "ttlcache"          src_ttlcache          || true
+    run_source "ark"               src_ark               || true
+    run_source "ark-serde"         src_ark_serde         || true
+    run_source "ark-tools"         src_ark_tools         || true
+    run_source "testify"           src_testify           || true
+    run_source "testcontainers-go" src_testcontainers_go || true
+    run_source "s3"                src_s3                || true
+  fi
+
+  collection_stats
+
+  # Verification: three searches. With --only, only the probe for that
+  # source runs (other probes would fail on a partial collection).
+  log "verification searches ..."
+  local probes=(
+    "how to create a CharacterBody2D player|godot-docs"
+    "Nakama realtime multiplayer match|nakama-docs"
+    "ark serde JSON serialization ECS|ark-serde"
+  )
+  local entry q slug
+  for entry in "${probes[@]}"; do
+    q="${entry%%|*}"; slug="${entry##*|}"
+    if [ -n "$ONLY" ] && [ "$ONLY" != "$slug" ]; then continue; fi
+    verify_retrieval "$q" || FAILED_COUNT=$((FAILED_COUNT + 1))
+  done
+
+  log "================ build-rag summary ================"
+  log "collection: $COLLECTION at $QDRANT_URL"
+  log "data dir:   $QDRANT_DATA"
+  log "log file:   $LOG_FILE"
+  log "failed sources/steps: $FAILED_COUNT"
+  [ -f "$STATE_DIR/failed.log" ] && log "failed slugs: $(tr '\n' ' ' < "$STATE_DIR/failed.log")"
+  log "query it: python3 docs/query-rag.py \"<your question>\""
+  log "or through the Qdrant MCP server (see the qdrant skills)."
+  log "qdrant stays running (warm server); stop it with: kill \$(cat $RAG_DIR/qdrant.pid)"
+  if [ "$FAILED_COUNT" -eq 0 ]; then
+    log "build-rag DONE (all sources ingested, verification passed)"
+    exit 0
+  fi
+  log "build-rag DONE WITH FAILURES ($FAILED_COUNT) — re-run with --resume to continue; done sources are skipped"
+  exit 1
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
 fi
-
-log "graph stats:"
-"$MNEM" -R "$GRAPH" stats 2>&1 | tee -a "$LOG_FILE"
-
-# Verification: three sequential retrieves (never in parallel — DB lock).
-# Retrieve is entity-noisy, so success = a Doc/Chunk hit, not an Entity.
-log "verification retrieves ..."
-verify_retrieval "how to create a CharacterBody2D player" || FAILED_COUNT=$((FAILED_COUNT + 1))
-verify_retrieval "Nakama realtime multiplayer match" || FAILED_COUNT=$((FAILED_COUNT + 1))
-verify_retrieval "ark ECS World entity component" || FAILED_COUNT=$((FAILED_COUNT + 1))
-
-log "================ build-rag summary ================"
-log "graph:      $GRAPH"
-log "log file:   $LOG_FILE"
-log "failed sources/steps: $FAILED_COUNT"
-[ -f "$STATE_DIR/failed.log" ] && log "failed slugs: $(tr '\n' ' ' < "$STATE_DIR/failed.log")"
-[ -f "$STATE_DIR/skipped.log" ] && log "skipped files: $(wc -l < "$STATE_DIR/skipped.log") (see $STATE_DIR/skipped.log)"
-log "query the graph: mnem -R $GRAPH retrieve \"<your question>\""
-log "or point Cline's mnem MCP server at $GRAPH (see the mnem skill)."
-if [ "$FAILED_COUNT" -eq 0 ]; then
-  log "build-rag DONE (all sources ingested, verification passed)"
-  exit 0
-fi
-log "build-rag DONE WITH FAILURES ($FAILED_COUNT) — re-run to resume; done sources are skipped"
-exit 1
