@@ -32,3 +32,4 @@ nakama/my-config.yml
 client/gdextension/compile_commands.json
 
 .agents/
+**.pyc
