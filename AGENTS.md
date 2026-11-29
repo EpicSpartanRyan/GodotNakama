@@ -94,8 +94,8 @@ least friction possible.
 - Python deps (`qdrant-client`) live in a uv-managed venv at
   `$HOME/.godotnakama-rag/venv`. uv comes from the devcontainer
   feature (`ghcr.io/jsburckhardt/devcontainer-features/uv:1`, pinned
-  0.13.10); the script installs the same pinned uv binary itself if
-  it is missing, so the build works before a container rebuild too.
+  0.13.10); the script requires it and does not install it — if uv
+  is missing, rebuild the devcontainer and re-run the build.
 - Qdrant stays running after the build — queries hit the warm
   server (~0.1s). Stop it with
   `kill $(cat $HOME/.godotnakama-rag/qdrant.pid)` (only if the
