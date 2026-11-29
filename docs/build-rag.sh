@@ -46,9 +46,9 @@
 #   anyway:
 #       nohup bash docs/build-rag.sh > /tmp/build-rag.out 2>&1 &
 #
-# Requirements: git, curl, tar, sha256sum, python3.
-# uv is installed by the script itself if missing (pinned 0.13.10
-# standalone binary); the devcontainers also provide it via a feature.
+# Requirements: git, curl, tar, sha256sum, python3, uv.
+# uv comes from the devcontainer feature (pinned 0.13.10); the script
+# does NOT install it — rebuild the devcontainer if uv is missing.
 # Runs inside the GodotNakama devcontainer. Do NOT run it without
 # network access: the first run downloads Qdrant (~35 MB), all
 # documentation sources, and (if missing) the Ollama embedding model
@@ -76,12 +76,6 @@ QDRANT_TARBALL_SHA256="7c3e956b97830a9faa6391540330380c2fa4aa2f92df99bd8d1880a70
 # this asset; the hash above is the sha256 of the v1.20.2 release download
 # measured 2026-11-29 (the extracted binary matches the PoC binary
 # byte-for-byte). Re-runs verify the download against it.
-UV_VERSION="0.13.10"
-UV_TARBALL_URL="https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-musl.tar.gz"
-UV_TARBALL_SHA256="5597970380083a340b7983af05a84824b4db1c62b7059c796935b7fd6dc95fd2"
-# musl static build: no glibc requirement. The tarball contains `uv` and
-# `uvx` at the top level. Hash from the official 0.13.10 release
-# (published 2026-11-24).
 QDRANT_URL="${QDRANT_URL:-http://localhost:6333}"
 COLLECTION="godotnakama-docs"
 
@@ -123,8 +117,6 @@ QDRANT_DATA="$RAG_DIR/qdrant-data"
 QDRANT_BIN_DIR="$RAG_DIR/bin"
 QDRANT_BIN="$QDRANT_BIN_DIR/qdrant"
 VENV="$RAG_DIR/venv"
-UV_BIN_DIR="$RAG_DIR/bin"
-UV_BIN="$UV_BIN_DIR/uv"
 UV=""
 SOURCES_DIR="$RAG_DIR/sources"
 STAGE_DIR="$RAG_DIR/staging"
@@ -239,46 +231,21 @@ ensure_qdrant() {
   return 1
 }
 
-# --- uv: use the devcontainer's uv if present, else install the pinned
-# standalone binary under $RAG_DIR/bin (sha256-verified, same download
-# pattern as the Qdrant install). The devcontainers provide uv via the
-# jsburckhardt devcontainer feature, but the script must also work on a
-# container built before that feature was added — and on a machine with
-# no pip at all (this devcontainer ships python3 without pip).
+# --- uv: required from the devcontainer feature
+# (ghcr.io/jsburckhardt/devcontainer-features/uv:1, pinned 0.13.10).
+# The script does NOT install uv itself — the user is not root, so
+# installing it here is not an option. If uv is missing, rebuild the
+# devcontainer and re-run this script.
 ensure_uv() {
   if command -v uv >/dev/null 2>&1; then
     UV="uv"
     log "uv found: $(uv --version 2>/dev/null | head -n 1)"
     return 0
   fi
-  if [ -x "$UV_BIN" ]; then
-    UV="$UV_BIN"
-    log "uv found at $UV_BIN"
-    return 0
-  fi
-  log "installing uv $UV_VERSION ..."
-  local tmp
-  tmp=$(mktemp -d)
-  curl -fsSL --retry 2 --max-time 300 -o "$tmp/uv.tar.gz" "$UV_TARBALL_URL" || {
-    log "ERROR: download failed: $UV_TARBALL_URL"; rm -rf "$tmp"; return 1; }
-  ( cd "$tmp" && echo "$UV_TARBALL_SHA256  uv.tar.gz" | sha256sum -c - ) >>"$LOG_FILE" 2>&1 || {
-    log "ERROR: sha256 mismatch for uv $UV_VERSION"; rm -rf "$tmp"; return 1; }
-  tar xzf "$tmp/uv.tar.gz" -C "$tmp" || { log "ERROR: extract failed"; rm -rf "$tmp"; return 1; }
-  local uv_src="$tmp/uv"
-  if [ ! -x "$uv_src" ]; then
-    uv_src=$(find "$tmp" -name uv -type f -perm -u+x 2>/dev/null | head -n 1)
-  fi
-  [ -n "$uv_src" ] && [ -x "$uv_src" ] || {
-    log "ERROR: uv binary not found in tarball"; rm -rf "$tmp"; return 1; }
-  mkdir -p "$UV_BIN_DIR"
-  cp "$uv_src" "$UV_BIN"
-  chmod +x "$UV_BIN"
-  rm -rf "$tmp"
-  [ "$("$UV_BIN" --version 2>/dev/null | awk '{print $2}')" = "$UV_VERSION" ] || {
-    log "ERROR: installed uv does not report $UV_VERSION"; return 1; }
-  UV="$UV_BIN"
-  log "uv $UV_VERSION installed at $UV_BIN"
-  return 0
+  log "ERROR: uv is not installed."
+  log "ERROR: uv comes from the devcontainer feature (pinned 0.13.10) —"
+  log "ERROR: rebuild the devcontainer and re-run this script."
+  return 1
 }
 
 # --- Python deps: a uv-managed venv under $RAG_DIR (qdrant-client for
