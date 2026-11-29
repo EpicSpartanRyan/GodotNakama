@@ -79,10 +79,12 @@ class OllamaEmbedder:
             out.append(list(map(float, resp["embedding"])))
         return out
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
+    def embed(self, texts: list[str], progress=None) -> list[list[float]]:
         out: list[list[float]] = []
         for i in range(0, len(texts), 32):
             out.extend(self._embed_batch(texts[i : i + 32]))
+            if progress is not None:
+                progress(len(out), len(texts))
         return out
 
 
@@ -119,7 +121,7 @@ class OnnxEmbedder:
             model_path, opts, providers=["CPUExecutionProvider"]
         )
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
+    def embed(self, texts: list[str], progress=None) -> list[list[float]]:
         np = self._np
         out: list[list[float]] = []
         for i in range(0, len(texts), self.BATCH):
@@ -142,6 +144,8 @@ class OnnxEmbedder:
             mean = summed / np.maximum(counts, 1.0)
             norms = np.linalg.norm(mean, axis=1, keepdims=True)
             out.extend((mean / np.maximum(norms, 1e-12)).astype(np.float32).tolist())
+            if progress is not None:
+                progress(len(out), len(texts))
         return out
 
 

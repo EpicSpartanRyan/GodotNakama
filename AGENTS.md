@@ -91,6 +91,10 @@ least friction possible.
   collection first (fresh deterministic build, no partial state);
   pass `--resume` to keep the existing collection and skip sources
   already done, or `--only <slug>` to re-ingest a single source.
+- Ingest prints live progress to the terminal and the log
+  (chunks embedded / total + elapsed, at most one line every 5s) —
+  embedding a big source like godot-docs takes a while; that is
+  normal, not a hang.
 - Python deps (`qdrant-client`) live in a uv-managed venv at
   `$HOME/.godotnakama-rag/venv`. uv comes from the devcontainer
   feature (`ghcr.io/jsburckhardt/devcontainer-features/uv:1`, pinned

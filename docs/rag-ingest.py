@@ -123,9 +123,32 @@ def main() -> int:
     )
     dims = dims_for(args.embedder)
     t_model = time.monotonic()
+    model_name = args.ollama_model if args.embedder == "ollama" else "all-MiniLM-L6-v2 (onnx)"
+    print(
+        f"[{args.source_slug}] embedding {len(all_chunks)} chunks from {len(files)} files "
+        f"with {model_name} — this may take a while...",
+        flush=True,
+    )
+    last_progress = [0.0]  # seconds since t0 of the last progress line
+
+    def on_progress(done: int, total: int) -> None:
+        now = time.monotonic() - t0
+        if done < total and now - last_progress[0] < 5.0:
+            return  # throttle: at most one line every 5s (plus the final one)
+        last_progress[0] = now
+        pct = (100.0 * done / total) if total else 100.0
+        print(
+            f"[{args.source_slug}] embedding: {done}/{total} chunks ({pct:.0f}%) — {now:.0f}s elapsed",
+            flush=True,
+        )
+
     texts = [c["text"] for c in all_chunks]
-    vectors = embedder.embed(texts) if texts else []
+    vectors = embedder.embed(texts, progress=on_progress) if texts else []
     t_embedded = time.monotonic()
+    print(
+        f"[{args.source_slug}] embedded {len(all_chunks)} chunks in {t_embedded - t_model:.1f}s — upserting...",
+        flush=True,
+    )
 
     client = QdrantClient(url=args.qdrant_url)
     if args.recreate:
@@ -166,7 +189,7 @@ def main() -> int:
         "chunk_count": len(all_chunks),
         "vector_count": len(points),
         "skipped_files": skipped_files,
-        "model": args.ollama_model if args.embedder == "ollama" else "all-MiniLM-L6-v2 (onnx)",
+        "model": model_name,
         "dims": dims,
         "timings_s": {
             "read_and_chunk": round(t_chunked - t0, 3),
