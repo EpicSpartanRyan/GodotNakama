@@ -9,6 +9,7 @@
       "dependsOrder": "sequence",
       "dependsOn": [
         "Skills: Install",
+        "Docs: Build RAG",
         ".NET: Restore Tools",
         ".NET: Install Profiler",
         "Templates: Instantiate",
@@ -29,6 +30,16 @@
       "group": "skills",
       "type": "shell",
       "command": "npx skills install",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Docs: Build RAG",
+      "group": "docs",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/docs/build-rag.sh",
       "options": {
         "cwd": "${workspaceFolder}"
       },
