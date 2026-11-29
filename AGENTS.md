@@ -23,8 +23,10 @@ least friction possible.
 
 - 46 skills from `gamedev-skills/awesome-gamedev-agent-skills` are installed
   in `./.agents/skills/` (project scope; pruned from 80 on 2026-11-29 —
-  the other-engine skills were removed), plus the `mnem` skill
-  (`EpicSpartanRyan/mnem-skill`). Let the skills router pick the
+  the other-engine skills were removed), plus `qdrant-clients-sdk` and
+  `qdrant-deployment-options` from `qdrant/skills` (48 in
+  `skills-lock.json` total; the mnem skill was removed the same day).
+  Let the skills router pick the
   2–3 relevant skills per task instead of guessing APIs.
 - Only `skills-lock.json` is committed; `.agents/` is gitignored. On a fresh
   clone, restore the exact locked versions with:
@@ -72,28 +74,35 @@ least friction possible.
 
 ## Docs (RAG)
 
-- Before writing Godot/Nakama code, run `mnem retrieve` against the
-  docs RAG graph. Build it with the reproducible script:
+- Before writing Godot/Nakama code, query the docs RAG in Qdrant.
+  Build it with the reproducible script:
   `bash docs/build-rag.sh` (or the "Docs: Build RAG" task, which
   runs right after "Skills: Install" in the first-time setup
   sequence).
-- The script installs mnem 0.1.3 (pinned, sha256-verified),
-  downloads the Godot + Nakama docs plus the 20
-  libraries at pinned commits, stages only .md/.rst/.txt files,
-  and ingests them in small batches, one source at a time.
-- The graph lives at `$HOME/.godotnakama-rag/graph` (outside
-  version control; never committed). Restorable state =
-  `graph/.mnem/repo.redb` + `graph/.mnem/config.toml`.
-- It takes hours (mnem 0.1.3 loads the whole graph per ingest
-  call) — run it in the background with `nohup`. It is resumable:
-  completed sources are recorded and skipped on re-run. It ends
-  with three verification retrieves (Godot CharacterBody2D,
-  Nakama realtime match, ark ECS).
-- Do not assume the graph exists — it is only built after running
-  the script; if `mnem retrieve` finds nothing, say so instead
+- The script downloads a pinned Qdrant 1.20.2 binary
+  (sha256-verified), starts it as a warm server on
+  http://localhost:6333, downloads the Godot + Nakama docs plus the
+  20 libraries at pinned commits, stages only .md/.rst/.txt files,
+  chunks them, embeds them with Ollama (`nomic-embed-text`,
+  768-dim, GPU) and upserts them into the `godotnakama-docs`
+  collection, one source at a time.
+- Data lives at `$HOME/.godotnakama-rag/qdrant-data` (outside
+  version control; never committed). A plain run recreates the
+  collection first (fresh deterministic build, no partial state);
+  pass `--resume` to keep the existing collection and skip sources
+  already done, or `--only <slug>` to re-ingest a single source.
+- Qdrant stays running after the build — queries hit the warm
+  server (~0.1s). Stop it with
+  `kill $(cat $HOME/.godotnakama-rag/qdrant.pid)` (only if the
+  script started it; if a Qdrant was already listening on 6333
+  the script leaves it alone).
+- Do not assume the collection exists — it is only built after
+  running the script; if a query finds nothing, say so instead
   of guessing APIs. Query it with
-  `mnem -R $HOME/.godotnakama-rag/graph retrieve "<question>"`
-  or through Cline's mnem MCP server (see the mnem skill).
+  `python3 docs/query-rag.py "<question>"` (Ollama embeddings)
+  or through the Qdrant MCP server (see the qdrant skills).
+- It ends with three verification searches (Godot CharacterBody2D,
+  Nakama realtime match, ark serde JSON serialization).
 
 ## Testing
 
