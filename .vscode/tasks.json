@@ -10,6 +10,7 @@
       "dependsOn": [
         "Skills: Install",
         "Docs: Build RAG",
+        "MCP: Install Servers",
         ".NET: Restore Tools",
         ".NET: Install Profiler",
         "Templates: Instantiate",
@@ -40,6 +41,16 @@
       "group": "docs",
       "type": "shell",
       "command": "bash ${workspaceFolder}/docs/build-rag.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "MCP: Install Servers",
+      "group": "mcp",
+      "type": "shell",
+      "command": "set -Eeuo pipefail; src=\"${workspaceFolder}/.vscode/cline_mcp_settings.json\"; dest=\"$HOME/.cline/data/settings/cline_mcp_settings.json\"; mkdir -p \"$(dirname \"$dest\")\"; if [[ -e \"$dest\" ]]; then echo 'cline_mcp_settings.json already exists, skipping (merge manually if needed).'; else cp -- \"$src\" \"$dest\"; echo 'Installed cline_mcp_settings.json. If godot-mcp does not appear in Cline, refresh the MCP panel.'; fi",
       "options": {
         "cwd": "${workspaceFolder}"
       },

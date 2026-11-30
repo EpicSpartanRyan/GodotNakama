@@ -65,6 +65,11 @@ least friction possible.
 
   `-p` must point at the folder containing `project.godot`
   (`client/sample-game`), not the repo root.
+- The settings file is versioned at `.vscode/cline_mcp_settings.json`
+  and installed by the "MCP: Install Servers" task (runs in the
+  first-time setup sequence, right after "Docs: Build RAG"). It only
+  copies when `~/.cline/data/settings/cline_mcp_settings.json` does
+  not exist yet, so servers added later are never overwritten.
 - **Cline does NOT read `.vscode/mcp.json`** — that file is for VS Code /
   GitHub Copilot only (it carries the same `godot-mcp` server entry).
 - 386 tools. Use `search_tools` to find the right one and `get_status` to
@@ -74,7 +79,9 @@ least friction possible.
 
 ## Docs (RAG)
 
-- Before writing Godot/Nakama code, query the docs RAG in Qdrant.
+- When answering questions about Godot, Nakama, or any of the 20
+  libraries — or before writing code with them — query the docs RAG
+  in Qdrant first, and ground the answer in the returned hits.
   Build it with the reproducible script:
   `bash docs/build-rag.sh` (or the "Docs: Build RAG" task, which
   runs right after "Skills: Install" in the first-time setup
