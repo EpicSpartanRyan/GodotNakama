@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "godot-mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@yanhuifair/godot-mcp",
+        "-p",
+        "/workspaces/GodotNakama/client/sample-game"
+      ],
+      "disabled": false,
+      "autoApprove": [
+        "get_status",
+        "search_tools",
+        "list_scenes"
+      ]
+    }
+  }
+}
