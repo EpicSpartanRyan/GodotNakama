@@ -249,12 +249,13 @@ ensure_uv() {
 }
 
 # --- Python deps: a uv-managed venv under $RAG_DIR (qdrant-client for
-# the ingest / query helpers; plus onnxruntime + tokenizers + numpy only
+# the ingest / query helpers, mcp for the docs/query-rag-mcp.py MCP
+# server; plus onnxruntime + tokenizers + numpy only
 # for the RAG_EMBEDDER=onnx test path). Dep-install failures print the
 # tool output instead of hiding it in the log — the old pip failure was
 # silent (this devcontainer has no pip at all).
 ensure_python_deps() {
-  local reqs="qdrant-client"
+  local reqs="qdrant-client mcp"
   [ "$EMBEDDER" = "onnx" ] && reqs="$reqs onnxruntime tokenizers numpy"
   if [ -x "$VENV/bin/python" ]; then
     PY="$VENV/bin/python"
