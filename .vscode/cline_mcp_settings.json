@@ -39,6 +39,17 @@
         "run_task"
       ],
       "timeout": 1800
+    },
+    "terminal": {
+      "command": "/home/ubuntu/.godotnakama-rag/venv/bin/python",
+      "args": [
+        "/workspaces/GodotNakama/docs/terminal-mcp.py"
+      ],
+      "disabled": false,
+      "autoApprove": [
+        "run_command"
+      ],
+      "timeout": 300
     }
   }
 }
