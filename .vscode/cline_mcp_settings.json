@@ -22,7 +22,8 @@
       ],
       "disabled": false,
       "autoApprove": [
-        "query_docs"
+        "query_docs",
+        "get_doc"
       ]
     }
   }
