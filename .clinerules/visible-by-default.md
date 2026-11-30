@@ -1,16 +1,14 @@
 # Visible by default
 
-Whenever the user asks to run, test, or check the sample game, show it:
-launch the game in a visible window (`timeout 30 godot --quit-after 20`
-from `client/sample-game`) or open the editor (`godot -e`). The user
-should not have to ask for a visible window.
+Run, test, or check the sample game in a visible window, every time the
+user asks: launch the game (`timeout 30 godot --quit-after 20` from
+`client/sample-game`) or open the editor (`godot -e`). Show the game
+before the user asks for a window.
 
-- A headless run (`godot --headless`) only checks for errors — it shows
-  nothing. Use it only to check for errors, alongside a visible run, or
-  when the user explicitly asks for headless.
-- If a game instance is already running, do not launch another; tell the
-  user to close it first.
+- Reserve headless runs (`godot --headless`) for error checks: run one
+  next to a visible run, or run one when the user asks for headless.
+- A running game instance means one already open: tell the user to close
+  it first, then launch.
 - After the visible run, capture a screenshot of the running game with the
   godot-mcp runtime screenshot tool (`runtime_screenshot`) and show it in
-  the reply, so the user can see the change in chat without hunting for
-  the window.
+  the reply, so the user sees the change in chat, right there.
