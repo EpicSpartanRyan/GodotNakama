@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# VS Code task: GDExtension: Clean and Build with SCons
+# Hand-written context for Cline — prints the task's exact command.
+# This file only prints text; it never runs the task.
+cat <<'TASK_CONTEXT_EOF'
+[VS Code task] GDExtension: Clean and Build with SCons
+Working directory: /workspaces/GodotNakama/client/gdextension
+Run this exact command (do not retype or paraphrase it):
+scons -c && scons -Q
+
+Inputs: none — run the command as-is.
+
+How to run it:
+- Run the exact command above with run_commands, from the working directory above (cd there first). Do not retype or paraphrase the command.
+- This file only prints this context; it never runs the task.
+TASK_CONTEXT_EOF

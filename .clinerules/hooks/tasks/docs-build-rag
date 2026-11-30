@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# VS Code task: Docs: Build RAG
+# Hand-written context for Cline — prints the task's exact command.
+# This file only prints text; it never runs the task.
+cat <<'TASK_CONTEXT_EOF'
+[VS Code task] Docs: Build RAG
+Working directory: /workspaces/GodotNakama
+Run this exact command (do not retype or paraphrase it):
+bash /workspaces/GodotNakama/docs/build-rag.sh
+
+Inputs: none — run the command as-is.
+
+Notes:
+- Embedding a big source like godot-docs takes a while; that is normal, not a hang. Do not kill it early.
+
+How to run it:
+- Run the exact command above with run_commands, from the working directory above (cd there first). Do not retype or paraphrase the command.
+- This file only prints this context; it never runs the task.
+TASK_CONTEXT_EOF

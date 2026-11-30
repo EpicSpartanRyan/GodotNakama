@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# VS Code task: Nakama: Open Panel
+# Hand-written context for Cline — prints the task's exact command.
+# This file only prints text; it never runs the task.
+cat <<'TASK_CONTEXT_EOF'
+[VS Code task] Nakama: Open Panel
+Working directory: /workspaces/GodotNakama
+The task's shell command is only this echo — it is NOT the task itself. Run this exact command (do not retype or paraphrase it):
+echo "Done. ${input:openNakamaPanel}"
+
+What the task really does — open the Nakama web panel:
+- openNakamaPanel (command): Open Nakama Web Panel — VS Code command `simpleBrowser.show` with args ["http://localhost:7351/#/"].
+
+Notes:
+- A VS Code command cannot run from the terminal: there is no shell equivalent. Tell the user to open http://localhost:7351/#/ themselves (in VS Code: Simple Browser, or in a browser).
+
+Inputs: none to ask — the panel URL is fixed above.
+
+How to run it:
+- Do not run the echo as the task. Tell the user to open http://localhost:7351/#/ themselves.
+- This file only prints this context; it never runs the task.
+TASK_CONTEXT_EOF
