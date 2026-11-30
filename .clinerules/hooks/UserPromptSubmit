@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """UserPromptSubmit hook: route the user's prompt to the matching VS Code task(s).
 
-Thin dispatcher only. It never runs a task itself: it reads the prompt JSON
-from stdin, matches it against the hand-written tables below (exact task
-label, or an explicit area -> task-list table), executes the matching
-per-task context files in .clinerules/hooks/tasks/ (each only prints its
-own context block), and returns their output as contextModification.
+Thin dispatcher only. It fires when the user asks for work in an area
+(e.g. Nakama, the game, the backend) — not only when the user names a
+task. It never runs a task itself: it reads the prompt JSON from stdin,
+matches it against the hand-written tables below (exact task label, or an
+explicit area -> task-list table), executes the matching per-task context
+files in .clinerules/hooks/tasks/ (each only prints its own context
+block), and returns their output as contextModification.
 
 Matching is deterministic: exact label token sequences, and single area
 words from the table. No scoring, no fuzzy inference, no guessing.
@@ -65,7 +67,12 @@ LABELS = [
 # Hand-written area table: area word -> task slugs, in order.
 AREAS = {
     "nakama": ["nakama-go-vendor", "nakama-test", "nakama-build-plugin", "nakama-build-and-restart", "nakama-restart-server", "nakama-open-panel", "docker-view-logs-nakama-db"],
+    "backend": ["nakama-go-vendor", "nakama-test", "nakama-build-plugin", "nakama-build-and-restart", "nakama-restart-server", "nakama-open-panel", "docker-view-logs-nakama-db"],
+    "servidor": ["nakama-go-vendor", "nakama-test", "nakama-build-plugin", "nakama-build-and-restart", "nakama-restart-server", "nakama-open-panel", "docker-view-logs-nakama-db"],
+    "rpc": ["nakama-go-vendor", "nakama-test", "nakama-build-plugin", "nakama-build-and-restart", "nakama-restart-server", "nakama-open-panel", "docker-view-logs-nakama-db"],
     "godot": ["godot-build", "godot-install-addons", "godot-install-export-templates", "godot-fix-game-input", "godot-start", "godot-start-wayland", "godot-stop-all-processes"],
+    "shader": ["godot-build", "godot-install-addons", "godot-install-export-templates", "godot-fix-game-input", "godot-start", "godot-start-wayland", "godot-stop-all-processes"],
+    "juego": ["godot-build", "godot-install-addons", "godot-install-export-templates", "godot-fix-game-input", "godot-start", "godot-start-wayland", "godot-stop-all-processes"],
     "export": ["godot-export-game"],
     "exporta": ["godot-export-game"],
     "exportar": ["godot-export-game"],
@@ -77,6 +84,7 @@ AREAS = {
     "docker": ["docker-view-logs-nakama-db"],
     "logs": ["docker-view-logs-nakama-db"],
     "registro": ["docker-view-logs-nakama-db"],
+    "postgres": ["docker-view-logs-nakama-db"],
     "git": ["git-simulate-clean", "git-clean"],
     "dotnet": ["dotnet-restore-tools", "dotnet-install-profiler", "dotnet-test"],
     "net": ["dotnet-restore-tools", "dotnet-install-profiler", "dotnet-test"],
