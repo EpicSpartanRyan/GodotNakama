@@ -102,7 +102,7 @@ least friction possible.
   (chunks embedded / total + elapsed, at most one line every 5s) —
   embedding a big source like godot-docs takes a while; that is
   normal, not a hang.
-- Python deps (`qdrant-client`) live in a uv-managed venv at
+- Python deps (`qdrant-client`, `mcp`) live in a uv-managed venv at
   `$HOME/.godotnakama-rag/venv`. uv comes from the devcontainer
   feature (`ghcr.io/jsburckhardt/devcontainer-features/uv:1`, pinned
   0.13.10); the script requires it and does not install it — if uv
@@ -116,7 +116,9 @@ least friction possible.
   running the script; if a query finds nothing, say so instead
   of guessing APIs. Query it with
   `$HOME/.godotnakama-rag/venv/bin/python docs/query-rag.py "<question>"` (Ollama embeddings)
-  or through the Qdrant MCP server (see the qdrant skills).
+  or with the `query_docs` tool of the `docs-rag` MCP server
+  (`docs/query-rag-mcp.py`, stdio, read-only). The server is
+  installed by the "MCP: Install Servers" task, next to `godot-mcp`.
 - It ends with three verification searches (Godot CharacterBody2D,
   Nakama realtime match, ark serde JSON serialization).
 

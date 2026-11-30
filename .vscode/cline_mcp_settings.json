@@ -14,6 +14,16 @@
         "search_tools",
         "list_scenes"
       ]
+    },
+    "docs-rag": {
+      "command": "/home/ubuntu/.godotnakama-rag/venv/bin/python",
+      "args": [
+        "/workspaces/GodotNakama/docs/query-rag-mcp.py"
+      ],
+      "disabled": false,
+      "autoApprove": [
+        "query_docs"
+      ]
     }
   }
 }
