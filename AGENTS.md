@@ -140,6 +140,17 @@ least friction possible.
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
 
+### Visual verification
+
+- When the user asks to verify a change in the sample game, show it:
+  launch the game in a visible window (`timeout 30 godot --quit-after 20`
+  from `client/sample-game`) or open the editor (`godot -e`).
+- A headless run (`godot --headless`) only checks for errors — it shows
+  nothing, so never use it as the only verification of a visible change.
+  Default to both: headless for errors, visible for the user.
+- If a game instance is already running, do not launch another; tell the
+  user to close it first.
+
 ### Testing seams (pre-agreed)
 
 A seam is a public interface where a test observes behavior — never
