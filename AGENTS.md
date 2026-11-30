@@ -151,6 +151,10 @@ least friction possible.
   when the user explicitly asks for headless.
 - If a game instance is already running, do not launch another; tell the
   user to close it first.
+- After the visible run, capture a screenshot of the running game with the
+  godot-mcp runtime screenshot tool (`runtime_screenshot`) and show it in
+  the reply, so the user can see the change in chat without hunting for
+  the window.
 
 ### Testing seams (pre-agreed)
 
