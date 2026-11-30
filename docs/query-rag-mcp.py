@@ -15,6 +15,13 @@ collection, so results match the CLI query exactly. The server is
 long-lived (Cline keeps it running); the embedder and Qdrant client
 are created lazily on the first tool call, so `tools/list` works even
 when Qdrant or Ollama are down — the error surfaces on the query.
+
+Search is hybrid (docs/rag_search.py): a dense-vector prefetch plus a
+BM25 `text` prefetch on the chunk `text` payload, fused with RRF —
+exact class and API names now match instead of only near neighbours.
+The BM25 index is created once by `docs/ensure-bm25-index.py` (or by
+`docs/build-rag.sh` on a fresh build); until it exists, `query_docs`
+falls back to dense-only and says so in its reply.
 """
 
 import os
@@ -38,6 +45,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer
 
 from rag_embed import get_embedder
+from rag_search import BM25IndexMissing, search_dense, search_hybrid
 
 QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
 COLLECTION = os.environ.get("RAG_COLLECTION", "godotnakama-docs")
@@ -103,6 +111,46 @@ def _backends():
     return _embedder, _client
 
 
+def _query_docs_impl(query: str, top: int) -> str:
+    """The query_docs body, kept plain so tests can call it directly."""
+    if not query or not query.strip():
+        return "ERROR: empty query — ask about something in the Godot/Nakama docs."
+    top = max(1, min(int(top), 10))
+    mode_note = None
+    try:
+        embedder, client = _backends()
+        try:
+            hits = search_hybrid(client, embedder, COLLECTION, query, top)
+        except BM25IndexMissing as e:
+            # BM25 index not present yet: dense-only, and say so.
+            hits = search_dense(client, embedder, COLLECTION, query, top)
+            mode_note = f"Note: hybrid search is off — {e}"
+    except Exception as e:  # noqa: BLE001 - surface as text, keep the server alive
+        return f"ERROR: docs RAG query failed: {e}"
+    if not hits:
+        return (
+            f"No hits in the docs RAG (collection {COLLECTION}) for "
+            f"{query!r}. The collection may not be built yet — run "
+            "bash docs/build-rag.sh — or the question may be outside the "
+            "indexed docs. Say so instead of guessing."
+        )
+    lines = [f"Top {len(hits)} hit(s) for {query!r} (collection {COLLECTION}):"]
+    for i, h in enumerate(hits, 1):
+        text = (h.payload.get("text", "") or "").strip().replace("\n", " ")
+        lines.append(
+            f"{i}. score {h.score:.4f} — {h.payload.get('source')} — "
+            f"{h.payload.get('file')}\n   {text[:1000]}"
+        )
+    lines.append(
+        "Note: source docs are indexed in Qdrant only, not files in this "
+        "repo — do not grep for them; use get_doc with a hit's source and "
+        "file for the document behind a hit."
+    )
+    if mode_note:
+        lines.append(mode_note)
+    return "\n".join(lines)
+
+
 # structured_output=False: mcp 2.x duplicates the result into
 # structuredContent, doubling the tokens per call; plain text is enough.
 @mcp.tool(structured_output=False)
@@ -126,40 +174,11 @@ def query_docs(query: str, top: int = 3) -> str:
     If the hits are not useful, do NOT repeat the same query — reformulate
     once toward the framework/library concept; if still nothing useful,
     stop querying and read the repo code.
+    Search is hybrid: dense vectors plus BM25 on the chunk text, fused
+    with RRF — exact class and API names (e.g. CharacterBody2D,
+    HTTPRequest) now match, not just near neighbours.
     """
-    if not query or not query.strip():
-        return "ERROR: empty query — ask about something in the Godot/Nakama docs."
-    top = max(1, min(int(top), 10))
-    try:
-        embedder, client = _backends()
-        (qvec,) = embedder.embed([query])
-        hits = client.query_points(
-            collection_name=COLLECTION,
-            query=list(map(float, qvec)),
-            limit=top,
-        ).points
-    except Exception as e:  # noqa: BLE001 - surface as text, keep the server alive
-        return f"ERROR: docs RAG query failed: {e}"
-    if not hits:
-        return (
-            f"No hits in the docs RAG (collection {COLLECTION}) for "
-            f"{query!r}. The collection may not be built yet — run "
-            "bash docs/build-rag.sh — or the question may be outside the "
-            "indexed docs. Say so instead of guessing."
-        )
-    lines = [f"Top {len(hits)} hit(s) for {query!r} (collection {COLLECTION}):"]
-    for i, h in enumerate(hits, 1):
-        text = (h.payload.get("text", "") or "").strip().replace("\n", " ")
-        lines.append(
-            f"{i}. score {h.score:.4f} — {h.payload.get('source')} — "
-            f"{h.payload.get('file')}\n   {text[:1000]}"
-        )
-    lines.append(
-        "Note: source docs are indexed in Qdrant only, not files in this "
-        "repo — do not grep for them; use get_doc with a hit's source and "
-        "file for the document behind a hit."
-    )
-    return "\n".join(lines)
+    return _query_docs_impl(query, top)
 
 
 @mcp.tool(structured_output=False)
