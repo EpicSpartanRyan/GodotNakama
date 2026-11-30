@@ -1,8 +1,9 @@
 # VS Code tasks
 
-When the work needs a VS Code task — build, test, restart, export, run
+When the work matches a VS Code task — build, test, restart, export, run
 the game, open the panel, or anything else in `.vscode/tasks.json` —
-run it with the `vscode-tasks` MCP server, never with `run_commands`.
+use the `vscode-tasks` MCP server FIRST, before reinventing the wheel
+with `run_commands`.
 
 - First call `list_tasks` to find the task's exact label, its inputs
   (with defaults and options), and its dependsOn chain.
@@ -15,3 +16,5 @@ run it with the `vscode-tasks` MCP server, never with `run_commands`.
   (`ask_question`) first, then call `run_task` again.
 - Command-type tasks cannot run from a shell: for "Nakama: Open Panel",
   tell the user to open http://localhost:7351/#/ instead.
+- The terminal stays allowed for work no task covers — the point is to
+  prefer the MCP tools for task work, not to ban `run_commands`.
