@@ -79,24 +79,22 @@ least friction possible.
 
 ## Docs (RAG)
 
-- When answering questions about Godot, Nakama, or any of the 20
-  libraries — or before writing code with them — query the docs RAG
-  in Qdrant first, and ground the answer in the returned hits.
-- Web search comes second, and only when it applies: if the question
-  is about Godot, Nakama, or one of the 20 libraries, consult the RAG
-  first (`query_docs`, then `get_doc` with `offset` paging) — only if
-  the RAG has no answer, search the web. For questions outside the
-  indexed docs, go to the web directly without touching the RAG.
-- Scope boundary: the RAG holds framework and library documentation
-  ONLY (Godot docs, Nakama docs, the 20 pinned libraries). It does
-  NOT contain this repository's own code, files, RPCs, or identifiers
-  — NEVER search the RAG for anything specific to this project. For
-  the project's own code, read the repo files directly (or grep the
-  repo). To learn how a framework concept works, query the RAG with
-  the framework concept, not the project's names for it.
-- If `query_docs` returns nothing useful, do NOT repeat the same
-  query. Reformulate once toward the framework/library concept; if
-  it still returns nothing useful, stop querying and read the repo
+- Answer Godot, Nakama, and 20-library questions from the docs RAG in
+  Qdrant. Query it first, before writing code with those libraries, and
+  ground every answer in the returned hits.
+- Web search comes second: for Godot, Nakama, and indexed-source
+  questions, check the RAG first (`query_docs`, then `get_doc` with
+  `offset` paging) — empty RAG means web time. For questions outside
+  the indexed docs, go straight to the web.
+- Scope boundary: the RAG holds framework and library documentation,
+  and that alone (Godot docs, Nakama docs, the 20 pinned libraries).
+  The project's own code, files, RPCs, and identifiers live outside
+  the collection. Query the RAG with framework concepts only. For the
+  project's own code, read the repo files directly (or grep the repo).
+  To learn how a framework concept works, query the RAG with the
+  framework concept, using the framework's own names for it.
+- A `query_docs` call with zero useful hits gets one reformulation,
+  toward the framework/library concept. After that, read the repo
   code.
 - Build it with the reproducible script:
   `bash docs/build-rag.sh` (or the "Docs: Build RAG" task, which
@@ -149,28 +147,25 @@ least friction possible.
   so they run headless as usual.
 - Verifying a change in the game is different: run it the visible way —
   see "Visible by default" below. A headless run (`godot --headless`)
-  only checks for errors and shows nothing, so it is never, on its own,
-  the verification of a visible change.
+  checks for errors only. Verify a visible change with a visible window.
 - Profiling: convert `.nettrace` files first —
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
-- VS Code tasks are run with their own tool on the `vscode-tasks` MCP server — see `.clinerules/vscode-tasks.md`. Pick the tool by name (one tool per task), pass inputs as its parameters, and prefer it over retyping the command with `run_commands`; ask the user for missing inputs in chat first.
+- Run VS Code tasks with their own tool on the `vscode-tasks` MCP server — see `.clinerules/vscode-tasks.md`. Pick the tool by name (one tool per task), pass inputs as its parameters, and reach for it before retyping the command with `run_commands`; ask the user for missing inputs in chat first.
 
 ### Visible by default
 
-- Whenever the user asks to run, test, or check the sample game, show it:
-  launch the game in a visible window (`timeout 30 godot --quit-after 20`
-  from `client/sample-game`) or open the editor (`godot -e`). The user
-  should not have to ask for a visible window.
-- A headless run (`godot --headless`) only checks for errors — it shows
-  nothing. Use it only to check for errors, alongside a visible run, or
-  when the user explicitly asks for headless.
-- If a game instance is already running, do not launch another; tell the
-  user to close it first.
+- Run, test, or check the sample game in a visible window, every time the
+  user asks: launch the game (`timeout 30 godot --quit-after 20` from
+  `client/sample-game`) or open the editor (`godot -e`). Show the game
+  before the user asks for a window.
+- Reserve headless runs (`godot --headless`) for error checks: run one
+  next to a visible run, or run one when the user asks for headless.
+- A running game instance means one already open: tell the user to close
+  it first, then launch.
 - After the visible run, capture a screenshot of the running game with the
   godot-mcp runtime screenshot tool (`runtime_screenshot`) and show it in
-  the reply, so the user can see the change in chat without hunting for
-  the window.
+  the reply, so the user sees the change in chat, right there.
 
 ### Testing seams (pre-agreed)
 
