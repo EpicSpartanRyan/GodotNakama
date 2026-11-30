@@ -140,6 +140,18 @@ least friction possible.
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
 
+### Visible by default
+
+- Whenever the user asks to run, test, or check the sample game, show it:
+  launch the game in a visible window (`timeout 30 godot --quit-after 20`
+  from `client/sample-game`) or open the editor (`godot -e`). The user
+  should not have to ask for a visible window.
+- A headless run (`godot --headless`) only checks for errors — it shows
+  nothing. Use it only to check for errors, alongside a visible run, or
+  when the user explicitly asks for headless.
+- If a game instance is already running, do not launch another; tell the
+  user to close it first.
+
 ### Testing seams (pre-agreed)
 
 A seam is a public interface where a test observes behavior — never
