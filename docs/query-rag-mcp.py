@@ -19,6 +19,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 # qdrant-client (httpx) breaks on bracketed IPv6 entries in NO_PROXY
 # (PoC gotcha: `Invalid port: ':1]'`). Keep proxy bypass minimal.
@@ -47,6 +48,14 @@ OLLAMA_URL_CANDIDATES = [
     "http://host.docker.internal:11434",
     "http://localhost:11434",
 ]
+# The build stages the indexed doc files under $RAG_DIR/staging/<slug>/
+# (build-rag.sh: STAGE_DIR). A query_docs hit's payload "file" is the path
+# relative to that dir, so get_doc can hand the full document back.
+RAG_DIR = Path(os.environ.get("RAG_DIR", os.path.expanduser("~/.godotnakama-rag")))
+STAGE_DIR = RAG_DIR / "staging"
+# Source slug -> staging subdir, when it differs from the slug itself.
+STAGE_DIR_OVERRIDES = {"nakama-docs-gamesparks": "nakama-docs-gamesparks-split"}
+GET_DOC_MAX_CHARS = 12000
 
 mcp = MCPServer("godotnakama-docs")
 
@@ -106,8 +115,9 @@ def query_docs(query: str, top: int = 3) -> str:
     documentation chunks, each with a relevance score and its source file.
     If it returns no hits, say so instead of guessing.
     The source documents are indexed in Qdrant only — they are not files
-    in this repo, so do not grep the repo for them; if you need more
-    detail, call this tool again with a more specific question.
+    in this repo, so do not grep the repo for them; if you need the full
+    document behind a hit, use get_doc with the hit's source and file;
+    otherwise call this tool again with a more specific question.
     """
     if not query or not query.strip():
         return "ERROR: empty query — ask about something in the Godot/Nakama docs."
@@ -138,10 +148,52 @@ def query_docs(query: str, top: int = 3) -> str:
         )
     lines.append(
         "Note: source docs are indexed in Qdrant only, not files in this "
-        "repo — do not grep for them; call query_docs again with a more "
-        "specific question if you need more."
+        "repo — do not grep for them; use get_doc with a hit's source and "
+        "file for the full document."
     )
     return "\n".join(lines)
+
+
+@mcp.tool(structured_output=False)
+def get_doc(source: str, file: str) -> str:
+    """Return the full text of one source document from the docs RAG.
+
+    Use this after `query_docs` when you need the complete document behind
+    a hit, instead of grepping the repo for it. `source` and `file` are the
+    exact values from a `query_docs` hit (e.g. source "nakama-docs", file
+    "docs/nakama/tutorials/unity/pirate-panic/matchmaking.md"). The file is
+    read from the build's staging directory — the documents are not in this
+    repo. Returns the full text, capped at ~12000 characters.
+    """
+    if not source or not source.strip() or not file or not file.strip():
+        return "ERROR: get_doc needs a source and a file from a query_docs hit."
+    if "/" in source or "\\" in source or source.strip() in (".", ".."):
+        return f"ERROR: invalid source: {source!r}"
+    stage_subdir = STAGE_DIR_OVERRIDES.get(source, source)
+    base = (STAGE_DIR / stage_subdir).resolve()
+    try:
+        target = (base / file).resolve()
+    except (OSError, ValueError) as e:
+        return f"ERROR: invalid file path {file!r}: {e}"
+    if target != base and base not in target.parents:
+        return f"ERROR: file {file!r} is outside the staged docs for {source!r}."
+    if not target.is_file():
+        return (
+            f"ERROR: no staged document {file!r} under source {source!r}. "
+            "Use the exact source and file from a query_docs hit."
+        )
+    try:
+        text = target.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return f"ERROR: could not read {file!r}: {e}"
+    if len(text) > GET_DOC_MAX_CHARS:
+        return (
+            text[:GET_DOC_MAX_CHARS]
+            + f"\n\n[truncated: document is {len(text)} characters; "
+            "this is the first 12000. Ask query_docs a more specific "
+            "question for the part you need.]"
+        )
+    return text
 
 
 if __name__ == "__main__":

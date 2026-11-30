@@ -119,6 +119,9 @@ least friction possible.
   or with the `query_docs` tool of the `docs-rag` MCP server
   (`docs/query-rag-mcp.py`, stdio, read-only). The server is
   installed by the "MCP: Install Servers" task, next to `godot-mcp`.
+  The same server's `get_doc` tool returns the full text of one
+  source document (source + file from a `query_docs` hit), read from
+  the build's staging directory.
 - It ends with three verification searches (Godot CharacterBody2D,
   Nakama realtime match, ark serde JSON serialization).
 

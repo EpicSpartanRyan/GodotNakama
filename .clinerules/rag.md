@@ -5,6 +5,7 @@ When answering questions about Godot, Nakama, or any of the 20 libraries
 and ground the answer in the returned hits.
 
 - Prefer the `query_docs` tool of the `docs-rag` MCP server (read-only).
+- Use `get_doc` (source + file from a hit) for the full document behind a hit.
 - Or run: `$HOME/.godotnakama-rag/venv/bin/python docs/query-rag.py "<question>"`
 - The collection is `godotnakama-docs` (22,738 points). If a query finds
   nothing, say so instead of guessing APIs.
