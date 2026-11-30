@@ -741,7 +741,7 @@ def environment_run_all_first_time_recommended_tasks(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """Run all first-time setup tasks in order: skills, docs RAG, MCP servers, tools, templates, addons, build, export, Nakama, and the doctor checks."""
+    """Run the whole first-time setup in order: agent skills, docs RAG, MCP servers, .NET tools and profiler, template files, Aseprite assets, Godot export templates and addons, Godot build and export, Nakama build and restart, and the environment doctor checks."""
     return _run_chain("Environment: Run all first time recommended tasks", {
         "godotExportPlatform": godot_export_platform,
         "pluginNameInput": plugin_name_input,
@@ -750,37 +750,37 @@ def environment_run_all_first_time_recommended_tasks(
 
 @mcp.tool(structured_output=False)
 def skills_install() -> str:
-    """Install the project's agent skills."""
+    """Install the project agent skills (the gamedev skills in .agents/skills, locked in skills-lock.json)."""
     return _run_chain("Skills: Install", {})
 
 
 @mcp.tool(structured_output=False)
 def docs_build_rag() -> str:
-    """Build the docs RAG index in Qdrant."""
+    """Build the docs RAG index in Qdrant (Godot docs, Nakama docs, and the 20 pinned libraries)."""
     return _run_chain("Docs: Build RAG", {})
 
 
 @mcp.tool(structured_output=False)
 def mcp_install_servers() -> str:
-    """Install the Cline MCP servers configuration."""
+    """Install the Cline MCP servers configuration (godot-mcp, docs-rag, vscode-tasks) into the Cline settings."""
     return _run_chain("MCP: Install Servers", {})
 
 
 @mcp.tool(structured_output=False)
 def environment_run_doctor() -> str:
-    """Run the environment doctor checks and save a log."""
+    """Run the environment doctor checks and save the log in logs/."""
     return _run_chain("Environment: Run Doctor", {})
 
 
 @mcp.tool(structured_output=False)
 def dotnet_restore_tools() -> str:
-    """Restore the .NET tools."""
+    """Restore the .NET tools for the Godot C# project in client/sample-game."""
     return _run_chain(".NET: Restore Tools", {})
 
 
 @mcp.tool(structured_output=False)
 def dotnet_install_profiler() -> str:
-    """Install dotnet-trace globally if it is missing."""
+    """Install dotnet-trace globally, the .NET profiler used for Godot profiling traces."""
     return _run_chain(".NET: Install Profiler", {})
 
 
@@ -791,7 +791,7 @@ def aseprite_start(
         Field(description="Select the working directory for Aseprite (default: client/sample-game/assets)."),
     ] = None,
 ) -> str:
-    """Open Aseprite in the selected project directory."""
+    """Open Aseprite in the selected project directory (the Godot game art in client/sample-game/assets)."""
     return _run_chain("Aseprite: Start", {
         "asepriteProjectSelect": aseprite_project_select,
     })
@@ -799,13 +799,13 @@ def aseprite_start(
 
 @mcp.tool(structured_output=False)
 def aseprite_install_languages() -> str:
-    """Install the Aseprite language files."""
+    """Install the Aseprite language files from aseprite-languages.txt."""
     return _run_chain("Aseprite: Install Languages", {})
 
 
 @mcp.tool(structured_output=False)
 def aseprite_install_tools() -> str:
-    """Install the Aseprite tools."""
+    """Install the Aseprite tools from aseprite-tools.txt."""
     return _run_chain("Aseprite: Install Tools", {})
 
 
@@ -816,7 +816,7 @@ def aseprite_fix_and_override_psd(
         Field(description="Path of PSD file to repair, e.g. assets/personaje.psd (default: assets/)."),
     ] = None,
 ) -> str:
-    """Repair and re-save a PSD file with GIMP."""
+    """Repair and re-save a PSD art file with GIMP (flattens the PSD in place)."""
     return _run_chain("Aseprite: Fix and Override PSD", {
         "psdFilePath": psd_file_path,
     })
@@ -824,13 +824,13 @@ def aseprite_fix_and_override_psd(
 
 @mcp.tool(structured_output=False)
 def inochi_start() -> str:
-    """Start Inochi Creator."""
+    """Start Inochi Creator (the VTuber model editor)."""
     return _run_chain("Inochi: Start", {})
 
 
 @mcp.tool(structured_output=False)
 def inochi_start_software_rendering() -> str:
-    """Start Inochi Creator with software rendering."""
+    """Start Inochi Creator with software rendering (llvmpipe)."""
     return _run_chain("Inochi: Start (Software Rendering)", {})
 
 
@@ -845,7 +845,7 @@ def docker_view_logs_nakama_db(
         Field(description="Text to highlight in blue color (default: go-project/main.go5)."),
     ] = None,
 ) -> str:
-    """Show the live logs of the Nakama server or the database."""
+    """Show the live Docker logs of the Nakama game server or the PostgreSQL database."""
     return _run_chain("Docker: View Logs (Nakama / DB)", {
         "serviceLogSelect": service_log_select,
         "logHighlight": log_highlight,
@@ -854,37 +854,37 @@ def docker_view_logs_nakama_db(
 
 @mcp.tool(structured_output=False)
 def git_simulate_clean() -> str:
-    """Preview what Git clean would delete, without deleting anything."""
+    """Preview what Git clean would delete. Preview only — the files stay in place."""
     return _run_chain("Git: Simulate Clean", {})
 
 
 @mcp.tool(structured_output=False)
 def git_clean() -> str:
-    """Delete untracked files. Asks first — this tool refuses and tells the user to confirm in chat instead. Simulates the clean first."""
+    """Delete untracked files from the repo with Git clean. Asks for confirmation in chat first; previews the clean before deleting anything."""
     return _run_chain("Git: Clean", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_build() -> str:
-    """Build the Godot sample game."""
+    """Build the Godot C# game in client/sample-game."""
     return _run_chain("Godot: Build", {})
 
 
 @mcp.tool(structured_output=False)
 def gdextension_initialize_submodules() -> str:
-    """Initialize the GDExtension git submodules."""
+    """Initialize the GDExtension git submodules in client/gdextension."""
     return _run_chain("GDExtension: Initialize Submodules", {})
 
 
 @mcp.tool(structured_output=False)
 def gdextension_clean_and_build_with_scons() -> str:
-    """Clean and rebuild the GDExtension with SCons."""
+    """Clean and rebuild the GDExtension native code in client/gdextension with SCons."""
     return _run_chain("GDExtension: Clean and Build with SCons", {})
 
 
 @mcp.tool(structured_output=False)
 def dotnet_test() -> str:
-    """Run the .NET tests."""
+    """Run the .NET tests for the Godot C# game (the sample-game.Tests project in client/)."""
     return _run_chain(".NET: Test", {})
 
 
@@ -895,7 +895,7 @@ def godot_export_game(
         Field(description="Select export platform (default: Windows Desktop)."),
     ] = None,
 ) -> str:
-    """Export the game for the selected platform."""
+    """Export the Godot game in client/sample-game for Windows, Linux, macOS, or all platforms."""
     return _run_chain("Godot: Export Game", {
         "godotExportPlatform": godot_export_platform,
     })
@@ -903,19 +903,19 @@ def godot_export_game(
 
 @mcp.tool(structured_output=False)
 def godot_fix_game_input() -> str:
-    """Fix the Godot editor setting for game input."""
+    """Fix the Godot editor setting for game input (game_embed_mode in the Godot editor settings)."""
     return _run_chain("Godot: Fix game input", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_install_addons() -> str:
-    """Install the Godot addons."""
+    """Install the Godot addons for the sample game in client/sample-game (godot-mcp, Aseprite Wizard, GUT)."""
     return _run_chain("Godot: Install Addons", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_install_export_templates() -> str:
-    """Install the Godot export templates."""
+    """Install the Godot export templates for the sample game in client/sample-game."""
     return _run_chain("Godot: Install Export Templates", {})
 
 
@@ -926,7 +926,7 @@ def godot_start(
         Field(description="Select the Godot project to open (default: client/sample-game)."),
     ] = None,
 ) -> str:
-    """Open the Godot editor for the selected project."""
+    """Open the Godot editor for the sample game in client/sample-game."""
     return _run_chain("Godot: Start", {
         "godotProjectSelect": godot_project_select,
     })
@@ -939,7 +939,7 @@ def godot_start_wayland(
         Field(description="Select the Godot project to open (default: client/sample-game)."),
     ] = None,
 ) -> str:
-    """Open the Godot editor for the selected project, on Wayland."""
+    """Open the Godot editor for the sample game in client/sample-game, on Wayland."""
     return _run_chain("Godot: Start (Wayland)", {
         "godotProjectSelect": godot_project_select,
     })
@@ -947,25 +947,25 @@ def godot_start_wayland(
 
 @mcp.tool(structured_output=False)
 def godot_start_profiler_server() -> str:
-    """Start the Godot profiler server. Builds the game first."""
+    """Start the Godot profiler server for the sample game in client/sample-game. Builds the game first."""
     return _run_chain("Godot: Start Profiler Server", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_run_game_and_profile_direct() -> str:
-    """Run the game with profiling enabled. Starts the profiler server first."""
+    """Run the Godot game in client/sample-game with profiling enabled, in a visible window. Starts the profiler server first."""
     return _run_chain("Godot: Run Game & Profile (direct)", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_run_game_and_profile_direct_wayland() -> str:
-    """Run the game with profiling enabled, on Wayland. Starts the profiler server first."""
+    """Run the Godot game in client/sample-game with profiling enabled, on Wayland, in a visible window. Starts the profiler server first."""
     return _run_chain("Godot: Run Game & Profile (direct / Wayland)", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_stop_all_processes() -> str:
-    """Stop all running Godot processes."""
+    """Stop all running Godot processes for the sample game in client/sample-game."""
     return _run_chain("Godot: Stop all processes", {})
 
 
@@ -976,7 +976,7 @@ def godot_stop_profiler_and_convert_trace(
         Field(description="Select trace conversion format (default: Chromium)."),
     ] = None,
 ) -> str:
-    """Stop the profiler and convert the trace."""
+    """Stop the Godot profiler and convert the .nettrace file to Speedscope, Chromium, or NetTrace format."""
     return _run_chain("Godot: Stop Profiler & Convert Trace", {
         "traceFormatSelect": trace_format_select,
     })
@@ -984,13 +984,13 @@ def godot_stop_profiler_and_convert_trace(
 
 @mcp.tool(structured_output=False)
 def nakama_go_vendor() -> str:
-    """Vendor the Nakama Go dependencies."""
+    """Vendor the Go dependencies of the Nakama server (the Go code in backend/)."""
     return _run_chain("Nakama: Go Vendor", {})
 
 
 @mcp.tool(structured_output=False)
 def nakama_test() -> str:
-    """Run the Nakama backend tests."""
+    """Run the tests of the Nakama server. The Go code in backend/ IS the Nakama server: the healthcheck RPC, every RPC, match handlers, modules, and all backend Go code."""
     return _run_chain("Nakama: Test", {})
 
 
@@ -1001,7 +1001,7 @@ def nakama_build_plugin(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """Build the Nakama plugin."""
+    """Build the Nakama server plugin from the Go code in backend/."""
     return _run_chain("Nakama: Build Plugin", {
         "pluginNameInput": plugin_name_input,
     })
@@ -1014,7 +1014,7 @@ def nakama_build_and_restart(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """Rebuild the Nakama plugin and restart the server. Vendors the Go modules and builds the plugin first."""
+    """Rebuild the Nakama server plugin from the Go code in backend/ and restart the Nakama server. Vendors the Go modules and builds the plugin first."""
     return _run_chain("Nakama: Build & Restart", {
         "pluginNameInput": plugin_name_input,
     })
@@ -1022,19 +1022,19 @@ def nakama_build_and_restart(
 
 @mcp.tool(structured_output=False)
 def nakama_restart_server() -> str:
-    """Restart the Nakama server."""
+    """Restart the Nakama server (the Docker container running the backend Go code)."""
     return _run_chain("Nakama: Restart Server", {})
 
 
 @mcp.tool(structured_output=False)
 def nakama_open_panel() -> str:
-    """Open the Nakama web panel. Returns the URL to open — the panel is a VS Code command, so this tool does not run anything."""
+    """Open the Nakama web panel. Returns the URL for the user to open in the browser."""
     return _run_chain("Nakama: Open Panel", {})
 
 
 @mcp.tool(structured_output=False)
 def templates_instantiate() -> str:
-    """Create the template files that do not exist yet."""
+    """Create every missing template file in the repo (each .template file gets its real copy)."""
     return _run_chain("Templates: Instantiate", {})
 
 
