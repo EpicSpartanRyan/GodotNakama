@@ -6,7 +6,7 @@ built-in terminal is disabled, so this server is the only shell Cline
 has — there is no other way to run a command.
 
 Before running anything, the server checks the command against a
-hardcoded table of 54 patterns (hand-written from
+hardcoded table of 60 patterns (hand-written from
 `intercept-list.md` — the server never reads that file or any config
 at runtime, so what Cline gets is exactly what this file says). A
 match means the command belongs to a deterministic MCP tool instead:
@@ -183,9 +183,15 @@ REDIRECTS = [
         "`trace_format_select`, default `Chromium`). It stops the "
         "profiler and converts the trace.",
     ),
-    # Godot — export and check-only first (both run headless), then
-    # the Wayland editor, the editor, the Wayland run, and any other
-    # headless run.
+    # Godot — plug.gd installs first, then export and check-only
+    # (both run headless), then the Wayland editor, the editor, the
+    # Wayland run, and any other headless run.
+    (
+        re.compile(r"^godot\b.*-s\s+plug\.gd\b"),
+        "REDIRECT: call the vscode-tasks MCP tool `godot_install_addons` "
+        "with no arguments. Addon installs go through the task, which "
+        "runs plug.gd install for the project.",
+    ),
     (
         re.compile(r"^godot\b.*--export-release\b"),
         "REDIRECT: call the vscode-tasks MCP tool `godot_export_game` "
@@ -216,6 +222,23 @@ REDIRECTS = [
         "selected project.",
     ),
     (
+        re.compile(
+            r"^godot\b.*--editor\b.*--display-driver\s+wayland\b"
+            r"|^godot\b.*--display-driver\s+wayland\b.*--editor\b"
+        ),
+        "REDIRECT: call the vscode-tasks MCP tool `godot_start_wayland` "
+        "(parameter `godot_project_select`, default "
+        "`client/sample-game`). It opens the Godot editor on Wayland "
+        "(`--editor` is the long form of `-e`).",
+    ),
+    (
+        re.compile(r"^godot\b.*--editor\b"),
+        "REDIRECT: call the vscode-tasks MCP tool `godot_start` "
+        "(parameter `godot_project_select`, default "
+        "`client/sample-game`). It opens the Godot editor for the "
+        "selected project (`--editor` is the long form of `-e`).",
+    ),
+    (
         re.compile(r"^godot\b.*--display-driver\s+wayland\b"),
         "REDIRECT: call the vscode-tasks MCP tool "
         "`godot_run_game_and_profile_direct_wayland` with no arguments. "
@@ -231,11 +254,26 @@ REDIRECTS = [
         "verification runs visible.",
     ),
     (
+        re.compile(r"^godot\b.*--quit-after\b"),
+        "REDIRECT: call the vscode-tasks MCP tool "
+        "`godot_run_game_and_profile_direct` with no arguments. It runs "
+        "the game in a visible window with profiling, starting the "
+        "profiler server first, and quits after the given time.",
+    ),
+    (
         re.compile(r"^(timeout\b.*\bgodot\b|xvfb-run\b.*\bgodot\b)"),
         "REDIRECT: call the vscode-tasks MCP tool "
         "`godot_run_game_and_profile_direct` with no arguments. It runs "
         "the game in a visible window with profiling. Run the game "
         "through the task, without a timeout or virtual-display wrapper.",
+    ),
+    (
+        re.compile(r"^godot\s*(--path\s+\S+\s*)?$"),
+        "REDIRECT: call the vscode-tasks MCP tool "
+        "`godot_run_game_and_profile_direct` with no arguments. It runs "
+        "the game in a visible window with profiling, starting the "
+        "profiler server first. A bare `godot` launch runs the game — "
+        "run it through the task.",
     ),
     (
         re.compile(r"^(pkill|killall)\b.*\bgodot\b"),
@@ -347,6 +385,15 @@ REDIRECTS = [
         "returns the URL to open) or the database logs "
         "(`docker_view_logs_nakama_db` with `service_log_select` set to "
         "`postgres`). The database stays untouched by direct SQL.",
+    ),
+    (
+        re.compile(r"^psql\b"),
+        "REDIRECT: read the database state through the Nakama web panel "
+        "(`nakama_open_panel` on the vscode-tasks MCP server — it "
+        "returns the URL to open) or the database logs "
+        "(`docker_view_logs_nakama_db` with `service_log_select` set to "
+        "`postgres`). A bare `psql` invocation stays out — the database "
+        "stays untouched by direct SQL.",
     ),
     (
         re.compile(r"^docker\s+exec\b.*\bnakama\b.*\b(sh|bash)\b"),
@@ -525,7 +572,8 @@ def _find_redirect(command):
             continue
         for pattern, message in REDIRECTS:
             if pattern.search(segment):
-                return message
+                return (message + " The command stayed unrun: the named "
+                        "tool's output is the only result for this step.")
     return None
 
 

@@ -152,7 +152,7 @@ least friction possible.
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
 - Run VS Code tasks with their own tool on the `vscode-tasks` MCP server — see `.clinerules/vscode-tasks.md`. Pick the tool by name (one tool per task), pass inputs as its parameters, and reach for it before retyping the command with `run_commands`; ask the user for missing inputs in chat first. Match the work to the area: Go code in `backend/` IS the Nakama server — test it with `nakama_test`, rebuild the plugin and restart it with `nakama_build_and_restart`; C# and Godot work in `client/sample-game` goes through the Godot tools.
-- The terminal MCP server is the only shell: run every shell command through its `terminal__shell` tool — see `.clinerules/terminal.md`. When `terminal__shell` returns a REDIRECT, call the MCP tool it names.
+- The terminal MCP server is the only shell: run every shell command through its `terminal__shell` tool — see `.clinerules/terminal.md`. When `terminal__shell` returns a REDIRECT, the command stayed unrun: call the MCP tool it names and report only what that tool returns.
 
 ### Visible by default
 

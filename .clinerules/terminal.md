@@ -9,6 +9,8 @@ server's `terminal__shell` tool.
 - When `terminal__shell` returns a result starting with `REDIRECT:`, call
   the MCP tool it names, with the arguments it names, and use that
   result as the outcome of the step.
+- A REDIRECT result is an instruction: the command stayed unrun. Call
+  the tool it names, and report the outcome from that tool's output.
 - When `terminal__shell` returns command output, use that output directly
   — the command already ran.
 - For shell work the gate leaves alone, `terminal__shell` runs it and
