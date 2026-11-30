@@ -140,14 +140,15 @@ least friction possible.
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
 
-### Visual verification
+### Visible by default
 
-- When the user asks to verify a change in the sample game, show it:
+- Whenever the user asks to run, test, or check the sample game, show it:
   launch the game in a visible window (`timeout 30 godot --quit-after 20`
-  from `client/sample-game`) or open the editor (`godot -e`).
+  from `client/sample-game`) or open the editor (`godot -e`). The user
+  should not have to ask for a visible window.
 - A headless run (`godot --headless`) only checks for errors — it shows
-  nothing, so never use it as the only verification of a visible change.
-  Default to both: headless for errors, visible for the user.
+  nothing. Use it only to check for errors, alongside a visible run, or
+  when the user explicitly asks for headless.
 - If a game instance is already running, do not launch another; tell the
   user to close it first.
 
