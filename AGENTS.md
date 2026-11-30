@@ -108,7 +108,7 @@ least friction possible.
 - Do not assume the collection exists — it is only built after
   running the script; if a query finds nothing, say so instead
   of guessing APIs. Query it with
-  `python3 docs/query-rag.py "<question>"` (Ollama embeddings)
+  `$HOME/.godotnakama-rag/venv/bin/python docs/query-rag.py "<question>"` (Ollama embeddings)
   or through the Qdrant MCP server (see the qdrant skills).
 - It ends with three verification searches (Godot CharacterBody2D,
   Nakama realtime match, ark serde JSON serialization).
