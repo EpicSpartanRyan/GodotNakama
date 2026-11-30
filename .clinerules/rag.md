@@ -11,3 +11,7 @@ and ground the answer in the returned hits.
   nothing, say so instead of guessing APIs.
 - Never answer Godot/Nakama/library questions from memory or by grepping
   the repo when the RAG is available.
+- Web search comes second, and only when it applies: for Godot, Nakama,
+  or indexed-source questions, check the RAG first — if it has no answer,
+  use the web. For questions outside the indexed docs, go to the web
+  directly without touching the RAG.
