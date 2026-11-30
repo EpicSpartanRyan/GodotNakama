@@ -49,7 +49,7 @@
       "autoApprove": [
         "run_command"
       ],
-      "timeout": 300
+      "timeout": 1800
     }
   }
 }
