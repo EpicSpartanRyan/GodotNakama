@@ -82,7 +82,12 @@ least friction possible.
 - When answering questions about Godot, Nakama, or any of the 20
   libraries — or before writing code with them — query the docs RAG
   in Qdrant first, and ground the answer in the returned hits.
-  Build it with the reproducible script:
+- Web search comes second, and only when it applies: if the question
+  is about Godot, Nakama, or one of the 20 libraries, consult the RAG
+  first (`query_docs`, then `get_doc` with `offset` paging) — only if
+  the RAG has no answer, search the web. For questions outside the
+  indexed docs, go to the web directly without touching the RAG.
+- Build it with the reproducible script:
   `bash docs/build-rag.sh` (or the "Docs: Build RAG" task, which
   runs right after "Skills: Install" in the first-time setup
   sequence).
@@ -134,3 +139,36 @@ least friction possible.
 - Profiling: convert `.nettrace` files first —
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
+
+### Testing seams (pre-agreed)
+
+A seam is a public interface where a test observes behavior — never
+internals. These seams are pre-agreed: use them, do NOT ask the user to
+confirm seams before writing a test. If a needed seam is not listed,
+pick the closest public interface, use it, and note it in the test or
+PR — never block on a question.
+
+Client (C# / Godot):
+- `NewScript._Ready()` / `_Process(double)` — scene startup behavior:
+  Discord presence is set, no crash on load; test by running the scene
+  headless.
+- `DependencyContainer.BuildContainer()` + `Provider.GetRequiredService<T>()`
+  — DI registration: `BacktraceClient` and `DiscordRpcClient` singletons
+  resolve.
+- Assembly-level type checks (existing `GameAssemblyTests` pattern) — a
+  script stays attached to the right node type (e.g. `NewScript` is a
+  `Node2D`).
+
+Server (Go / Nakama):
+- `InitModule` (`backend/main.go`) — module wiring: the `healthcheck`
+  RPC is registered.
+- `healthcheck.RpcHealthcheck` — RPC behavior: returns
+  `{"success":true}` JSON for any payload.
+- Pinned-library public APIs (existing `backend/tests/` pattern:
+  `ttlcache` Set/Get, `do` Invoke, `ark/ecs` world/filter, S3
+  round-trip) — library upgrades keep working; test the library's
+  public API, never its internals.
+
+New public entry points (new RPCs, match handlers, client services)
+become seams automatically — test at the new public function, never
+at internals.
