@@ -905,7 +905,7 @@ main() {
   log "log file:   $LOG_FILE"
   log "failed sources/steps: $FAILED_COUNT"
   [ -f "$STATE_DIR/failed.log" ] && log "failed slugs: $(tr '\n' ' ' < "$STATE_DIR/failed.log")"
-  log "query it: python3 docs/query-rag.py \"<your question>\""
+  log "query it: $PY docs/query-rag.py \"<your question>\""
   log "or through the Qdrant MCP server (see the qdrant skills)."
   log "qdrant stays running (warm server); stop it with: kill \$(cat $RAG_DIR/qdrant.pid)"
   if [ "$FAILED_COUNT" -eq 0 ]; then
