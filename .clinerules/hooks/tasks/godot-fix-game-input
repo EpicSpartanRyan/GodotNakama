@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# VS Code task: Godot: Fix game input
+# Hand-written context for Cline — prints the task's exact command.
+# This file only prints text; it never runs the task.
+cat <<'TASK_CONTEXT_EOF'
+[VS Code task] Godot: Fix game input
+Working directory: /workspaces/GodotNakama
+Run this exact command (do not retype or paraphrase it):
+set -Eeuo pipefail; settings="$HOME/.config/godot/editor_settings-4.7.tres"; if [[ ! -f "$settings" ]]; then echo "ERROR: Godot editor settings not found: $settings" >&2; exit 1; fi; if ! grep -q '^run/window_placement/game_embed_mode = ' "$settings"; then echo 'ERROR: game_embed_mode setting not found in Godot editor settings.' >&2; exit 1; fi; sed -i 's|^run/window_placement/game_embed_mode = .*|run/window_placement/game_embed_mode = -1|' "$settings"; echo 'Godot game input setting is fixed.'
+
+Inputs: none — run the command as-is.
+
+How to run it:
+- Run the exact command above with run_commands, from the working directory above (cd there first). Do not retype or paraphrase the command.
+- This file only prints this context; it never runs the task.
+TASK_CONTEXT_EOF

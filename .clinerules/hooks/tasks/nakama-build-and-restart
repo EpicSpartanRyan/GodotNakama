@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# VS Code task: Nakama: Build & Restart
+# Hand-written context for Cline — prints the task's exact command.
+# This file only prints text; it never runs the task.
+cat <<'TASK_CONTEXT_EOF'
+[VS Code task] Nakama: Build & Restart
+Working directory: /workspaces/GodotNakama
+Run this exact command (do not retype or paraphrase it):
+echo 'Nakama plugin built and server restart completed. Use Docker: View Logs to follow server output.'
+
+Depends on — run first, in this order (each via its own exact command, read it from .clinerules/hooks/tasks/):
+1. Nakama: Go Vendor
+2. Nakama: Build Plugin
+3. Nakama: Restart Server
+
+Inputs: none — run the command as-is.
+
+Notes:
+- The dependencies do the real work (vendor, build the plugin, restart the server); the echo only confirms the sequence finished. Follow the server output with "Docker: View Logs (Nakama / DB)".
+
+How to run it:
+- Run each dependency above first, in order, then run the exact echo command with run_commands, from the working directory above (cd there first). Do not retype or paraphrase any command.
+- This file only prints this context; it never runs the task.
+TASK_CONTEXT_EOF

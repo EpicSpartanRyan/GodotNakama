@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# VS Code task: MCP: Install Servers
+# Hand-written context for Cline — prints the task's exact command.
+# This file only prints text; it never runs the task.
+cat <<'TASK_CONTEXT_EOF'
+[VS Code task] MCP: Install Servers
+Working directory: /workspaces/GodotNakama
+Run this exact command (do not retype or paraphrase it):
+set -Eeuo pipefail; src="/workspaces/GodotNakama/.vscode/cline_mcp_settings.json"; dest="$HOME/.cline/data/settings/cline_mcp_settings.json"; mkdir -p "$(dirname "$dest")"; if [[ -e "$dest" ]]; then echo 'cline_mcp_settings.json already exists, skipping (merge manually if needed).'; else cp -- "$src" "$dest"; echo 'Installed cline_mcp_settings.json. If godot-mcp does not appear in Cline, refresh the MCP panel.'; fi
+
+Inputs: none — run the command as-is.
+
+Notes:
+- It only copies when ~/.cline/data/settings/cline_mcp_settings.json does not exist yet; servers added later are never overwritten.
+
+How to run it:
+- Run the exact command above with run_commands, from the working directory above (cd there first). Do not retype or paraphrase the command.
+- This file only prints this context; it never runs the task.
+TASK_CONTEXT_EOF

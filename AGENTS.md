@@ -143,6 +143,7 @@ least friction possible.
 - Profiling: convert `.nettrace` files first —
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
+- VS Code tasks (`.vscode/tasks.json`) are run only via their exact commands — see `.clinerules/vscode-tasks.md`.
 
 ### Visible by default
 

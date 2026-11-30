@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""UserPromptSubmit hook: route the user's prompt to the matching VS Code task(s).
+
+Thin dispatcher only. It never runs a task itself: it reads the prompt JSON
+from stdin, matches it against the hand-written tables below (exact task
+label, or an explicit area -> task-list table), executes the matching
+per-task context files in .clinerules/hooks/tasks/ (each only prints its
+own context block), and returns their output as contextModification.
+
+Matching is deterministic: exact label token sequences, and single area
+words from the table. No scoring, no fuzzy inference, no guessing.
+Precedence: if any exact task label matches, only those tasks are injected
+(area matching is skipped).
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+TASKS_DIR = Path(__file__).resolve().parent / "tasks"
+
+# Hand-written routing table: (exact VS Code task label, per-task file slug).
+LABELS = [
+    ("Environment: Run all first time recommended tasks", "environment-run-all-first-time-recommended-tasks"),
+    ("Skills: Install", "skills-install"),
+    ("Docs: Build RAG", "docs-build-rag"),
+    ("MCP: Install Servers", "mcp-install-servers"),
+    ("Environment: Run Doctor", "environment-run-doctor"),
+    (".NET: Restore Tools", "dotnet-restore-tools"),
+    (".NET: Install Profiler", "dotnet-install-profiler"),
+    ("Aseprite: Start", "aseprite-start"),
+    ("Aseprite: Install Languages", "aseprite-install-languages"),
+    ("Aseprite: Install Tools", "aseprite-install-tools"),
+    ("Aseprite: Fix and Override PSD", "aseprite-fix-and-override-psd"),
+    ("Inochi: Start", "inochi-start"),
+    ("Inochi: Start (Software Rendering)", "inochi-start-software-rendering"),
+    ("Docker: View Logs (Nakama / DB)", "docker-view-logs-nakama-db"),
+    ("Git: Simulate Clean", "git-simulate-clean"),
+    ("Git: Clean", "git-clean"),
+    ("Godot: Build", "godot-build"),
+    ("GDExtension: Initialize Submodules", "gdextension-initialize-submodules"),
+    ("GDExtension: Clean and Build with SCons", "gdextension-clean-and-build-with-scons"),
+    (".NET: Test", "dotnet-test"),
+    ("Godot: Export Game", "godot-export-game"),
+    ("Godot: Fix game input", "godot-fix-game-input"),
+    ("Godot: Install Addons", "godot-install-addons"),
+    ("Godot: Install Export Templates", "godot-install-export-templates"),
+    ("Godot: Start", "godot-start"),
+    ("Godot: Start (Wayland)", "godot-start-wayland"),
+    ("Godot: Start Profiler Server", "godot-start-profiler-server"),
+    ("Godot: Run Game & Profile (direct)", "godot-run-game-and-profile-direct"),
+    ("Godot: Run Game & Profile (direct / Wayland)", "godot-run-game-and-profile-direct-wayland"),
+    ("Godot: Stop all processes", "godot-stop-all-processes"),
+    ("Godot: Stop Profiler & Convert Trace", "godot-stop-profiler-and-convert-trace"),
+    ("Nakama: Go Vendor", "nakama-go-vendor"),
+    ("Nakama: Test", "nakama-test"),
+    ("Nakama: Build Plugin", "nakama-build-plugin"),
+    ("Nakama: Build & Restart", "nakama-build-and-restart"),
+    ("Nakama: Restart Server", "nakama-restart-server"),
+    ("Nakama: Open Panel", "nakama-open-panel"),
+    ("Templates: Instantiate", "templates-instantiate"),
+]
+
+# Hand-written area table: area word -> task slugs, in order.
+AREAS = {
+    "nakama": ["nakama-go-vendor", "nakama-test", "nakama-build-plugin", "nakama-build-and-restart", "nakama-restart-server", "nakama-open-panel", "docker-view-logs-nakama-db"],
+    "godot": ["godot-build", "godot-install-addons", "godot-install-export-templates", "godot-fix-game-input", "godot-start", "godot-start-wayland", "godot-stop-all-processes"],
+    "export": ["godot-export-game"],
+    "exporta": ["godot-export-game"],
+    "exportar": ["godot-export-game"],
+    "profiler": ["godot-start-profiler-server", "godot-run-game-and-profile-direct", "godot-run-game-and-profile-direct-wayland", "godot-stop-profiler-and-convert-trace"],
+    "profile": ["godot-start-profiler-server", "godot-run-game-and-profile-direct", "godot-run-game-and-profile-direct-wayland", "godot-stop-profiler-and-convert-trace"],
+    "perfil": ["godot-start-profiler-server", "godot-run-game-and-profile-direct", "godot-run-game-and-profile-direct-wayland", "godot-stop-profiler-and-convert-trace"],
+    "gdextension": ["gdextension-initialize-submodules", "gdextension-clean-and-build-with-scons"],
+    "aseprite": ["aseprite-start", "aseprite-install-languages", "aseprite-install-tools", "aseprite-fix-and-override-psd"],
+    "docker": ["docker-view-logs-nakama-db"],
+    "logs": ["docker-view-logs-nakama-db"],
+    "registro": ["docker-view-logs-nakama-db"],
+    "git": ["git-simulate-clean", "git-clean"],
+    "dotnet": ["dotnet-restore-tools", "dotnet-install-profiler", "dotnet-test"],
+    "net": ["dotnet-restore-tools", "dotnet-install-profiler", "dotnet-test"],
+    "skills": ["skills-install"],
+    "rag": ["docs-build-rag"],
+    "docs": ["docs-build-rag"],
+    "mcp": ["mcp-install-servers"],
+    "doctor": ["environment-run-doctor"],
+    "environment": ["environment-run-all-first-time-recommended-tasks"],
+    "entorno": ["environment-run-all-first-time-recommended-tasks"],
+    "inochi": ["inochi-start", "inochi-start-software-rendering"],
+    "templates": ["templates-instantiate"],
+    "test": ["dotnet-test", "nakama-test"],
+    "build": ["godot-build", "nakama-build-plugin", "gdextension-clean-and-build-with-scons"],
+    "compila": ["godot-build"],
+    "compilar": ["godot-build"],
+    "panel": ["nakama-open-panel"],
+    "restart": ["nakama-restart-server"],
+    "reinicia": ["nakama-restart-server"],
+    "reiniciar": ["nakama-restart-server"],
+    "vendor": ["nakama-go-vendor"],
+    "plugin": ["nakama-build-plugin"],
+}
+
+HEADER = "[VS Code tasks matched by the UserPromptSubmit hook — run them only as instructed in each block.]"
+
+
+def _tokens(text):
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def _label_matches(label, prompt_tokens):
+    label_tokens = _tokens(label)
+    n = len(label_tokens)
+    if n == 0 or n > len(prompt_tokens):
+        return False
+    return any(prompt_tokens[i:i + n] == label_tokens
+               for i in range(len(prompt_tokens) - n + 1))
+
+
+def _area_matches(key, prompt_tokens):
+    return key in prompt_tokens or (key + "s") in prompt_tokens
+
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+    except Exception:
+        data = {}
+    prompt = ""
+    try:
+        prompt = (data.get("userPromptSubmit") or {}).get("prompt") or ""
+        if not prompt:
+            prompt = ((data.get("taskStart") or {}).get("taskMetadata") or {}).get("initialTask") or ""
+    except Exception:
+        prompt = ""
+    if not prompt:
+        print(json.dumps({"cancel": False, "contextModification": ""}))
+        return
+    tokens = _tokens(prompt)
+    slugs = []
+    for label, slug in LABELS:
+        if _label_matches(label, tokens) and slug not in slugs:
+            slugs.append(slug)
+    if not slugs:
+        for key, area_slugs in AREAS.items():
+            if _area_matches(key, tokens):
+                for slug in area_slugs:
+                    if slug not in slugs:
+                        slugs.append(slug)
+    blocks = []
+    for slug in slugs:
+        path = TASKS_DIR / slug
+        try:
+            result = subprocess.run(["bash", str(path)], capture_output=True, text=True, timeout=10)
+            if result.returncode == 0 and result.stdout.strip():
+                blocks.append(result.stdout.rstrip("\n"))
+        except Exception:
+            continue
+    context = ""
+    if blocks:
+        context = HEADER + "\n\n" + "\n\n".join(blocks)
+    print(json.dumps({"cancel": False, "contextModification": context}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

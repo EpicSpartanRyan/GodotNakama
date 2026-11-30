@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# VS Code task: Godot: Export Game
+# Hand-written context for Cline — prints the task's exact command.
+# This file only prints text; it never runs the task.
+cat <<'TASK_CONTEXT_EOF'
+[VS Code task] Godot: Export Game
+Working directory: /workspaces/GodotNakama/client/sample-game
+Run this exact command (do not retype or paraphrase it):
+set -Eeuo pipefail; target="${input:godotExportPlatform}"; mkdir -p builds/windows builds/linux builds/macos; if [[ "$target" == "All" ]]; then for platform in "Windows Desktop" Linux macOS; do godot --headless --export-release "$platform"; done; else godot --headless --export-release "$target"; fi
+
+Inputs — ask the user in chat (ask_question) before running:
+- godotExportPlatform (pickString): Select export platform: Default: Windows Desktop. Options: Windows Desktop | Linux | macOS | All (Build all platforms) (value: All)
+
+How to run it:
+- Ask the user for the inputs above in chat (ask_question) if any value is missing; use the stated defaults/options.
+- Run the exact command above with run_commands, from the working directory above (cd there first). Do not retype or paraphrase the command.
+- This file only prints this context; it never runs the task.
+TASK_CONTEXT_EOF
