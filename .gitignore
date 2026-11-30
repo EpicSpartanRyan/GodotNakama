@@ -33,3 +33,4 @@ client/gdextension/compile_commands.json
 
 .agents/
 **.pyc
+.qdrant-initialized
