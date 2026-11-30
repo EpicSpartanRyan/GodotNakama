@@ -143,7 +143,7 @@ least friction possible.
 ### Testing seams (pre-agreed)
 
 A seam is a public interface where a test observes behavior — never
-internals. These seams are pre-agreed: use them, do NOT ask Bryan to
+internals. These seams are pre-agreed: use them, do NOT ask the user to
 confirm seams before writing a test. If a needed seam is not listed,
 pick the closest public interface, use it, and note it in the test or
 PR — never block on a question.
