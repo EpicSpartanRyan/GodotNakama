@@ -29,13 +29,33 @@ os.environ["no_proxy"] = "localhost,127.0.0.1"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, PointStruct, VectorParams
+from qdrant_client.models import (
+    Distance,
+    PointStruct,
+    ScalarQuantization,
+    ScalarQuantizationConfig,
+    ScalarType,
+    VectorParams,
+)
 
 from rag_embed import dims_for, get_embedder
 
 MAX_CHARS = 2000  # ~500 tokens
 SOURCE_EXTS = {".md", ".rst", ".txt"}
 UPSERT_BATCH = 100
+
+# Scalar int8 quantization: 4x less RAM than float32 with Recall@10
+# ~1.00 once the query path rescores (docs/rag_search.py SEARCH_PARAMS).
+# Original vectors stay stored — rescore needs them. quantile 0.99 is
+# Qdrant's default; always_ram keeps the ~17 MB of quantized vectors
+# for 22,738 points in RAM. Existing collections get it from
+# build-rag.sh reset_collection or an update_collection call — see the
+# PR body for the live commands.
+QUANTIZATION_CONFIG = ScalarQuantization(
+    scalar=ScalarQuantizationConfig(
+        type=ScalarType.INT8, quantile=0.99, always_ram=True
+    )
+)
 
 HEADER_RE = re.compile(r"^(#{1,6}\s+.*)$", re.MULTILINE)
 
@@ -155,6 +175,7 @@ def main() -> int:
         client.recreate_collection(
             collection_name=args.collection,
             vectors_config=VectorParams(size=dims, distance=Distance.COSINE),
+            quantization_config=QUANTIZATION_CONFIG,
         )
     else:
         try:
@@ -163,6 +184,7 @@ def main() -> int:
             client.create_collection(
                 collection_name=args.collection,
                 vectors_config=VectorParams(size=dims, distance=Distance.COSINE),
+                quantization_config=QUANTIZATION_CONFIG,
             )
     points = [
         PointStruct(
