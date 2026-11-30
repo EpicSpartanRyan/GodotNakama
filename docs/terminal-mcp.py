@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """docs/terminal-mcp.py — MCP server that IS the terminal.
 
-One tool, `run_command`: every shell command goes through it. The
+One tool, `shell`: every shell command goes through it. The
 built-in terminal is disabled, so this server is the only shell Cline
 has — there is no other way to run a command.
 
@@ -551,7 +551,7 @@ def _run_passthrough(command, run_cwd, timeout):
             start_new_session=True,
         )
     except OSError as e:
-        return f"[run_command] could not start: {e}"
+        return f"[shell] could not start: {e}"
     try:
         out, err = proc.communicate(timeout=timeout)
         returncode = proc.returncode
@@ -576,7 +576,7 @@ def _run_passthrough(command, run_cwd, timeout):
             f"TIMEOUT after {timeout}s — the command was killed. "
             "Partial output:\n"
         )
-    lines = [f"[run_command] exit {returncode} (cwd {run_cwd})"]
+    lines = [f"[shell] exit {returncode} (cwd {run_cwd})"]
     if note:
         lines.append(note.rstrip("\n"))
     if out:
@@ -589,7 +589,7 @@ def _run_passthrough(command, run_cwd, timeout):
 
 
 @mcp.tool(structured_output=False)
-def run_command(
+def shell(
     command: Annotated[
         str,
         Field(description="The shell command to run, exactly as typed."),
@@ -622,7 +622,7 @@ def run_command(
         path = Path(cwd)
         run_cwd = path if path.is_absolute() else REPO_ROOT / path
     if not run_cwd.is_dir():
-        return f"[run_command] ERROR: working directory does not exist: {run_cwd}"
+        return f"[shell] ERROR: working directory does not exist: {run_cwd}"
     return _run_passthrough(command, run_cwd, seconds)
 
 

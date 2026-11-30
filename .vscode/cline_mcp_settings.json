@@ -47,7 +47,7 @@
       ],
       "disabled": false,
       "autoApprove": [
-        "run_command"
+        "shell"
       ],
       "timeout": 1800
     }
