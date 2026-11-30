@@ -15,3 +15,21 @@ and ground the answer in the returned hits.
   or indexed-source questions, check the RAG first — if it has no answer,
   use the web. For questions outside the indexed docs, go to the web
   directly without touching the RAG.
+
+## Scope boundary — what the RAG does NOT hold
+
+- The RAG holds framework and library documentation ONLY: the Godot
+  engine docs, the Nakama docs, and the 20 pinned libraries.
+- It does NOT contain this repository's own code, files, RPCs, or
+  identifiers. NEVER search the RAG for anything specific to this
+  project — a query about the project's own code (e.g. "godotnakama
+  go-project backend healthcheck rpc") can never match, because the
+  project's own code is not in the collection.
+- For the project's own code, read the repo files directly (or grep
+  the repo). To learn how a framework concept works (e.g. how Nakama
+  registers an RPC), query the RAG with the framework concept, not
+  the project's names for it.
+- If `query_docs` returns nothing useful, do NOT repeat the same
+  query. Reformulate once toward the framework/library concept; if
+  it still returns nothing useful, stop querying and read the repo
+  code.

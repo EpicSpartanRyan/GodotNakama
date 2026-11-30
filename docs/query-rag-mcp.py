@@ -110,16 +110,22 @@ def query_docs(query: str, top: int = 3) -> str:
     """Search the GodotNakama documentation RAG for an answer to the user's question.
 
     The RAG holds the Godot engine docs, the Nakama docs, and the 20 pinned
-    libraries of this project, embedded and stored in Qdrant. Use this tool
-    whenever the user asks how something works in Godot, Nakama, or any of
-    the libraries, or before writing code with them — instead of guessing
-    from memory or grepping the repo. Returns the most relevant
-    documentation chunks, each with a relevance score and its source file.
-    If it returns no hits, say so instead of guessing.
+    libraries of this project, embedded and stored in Qdrant — framework and
+    library documentation ONLY. It does NOT contain this repository's own
+    code, files, RPCs, or identifiers: NEVER use this tool to look up
+    anything specific to this project (its files, functions, RPCs, or names);
+    for the project's own code, read the repo files directly. Use this tool
+    only when the user asks how something works in Godot, Nakama, or any of
+    the libraries, or before writing code with them — for those questions,
+    use it instead of guessing from memory or grepping the repo. Returns the
+    most relevant documentation chunks, each with a relevance score and its
+    source file. If it returns no hits, say so instead of guessing.
     The source documents are indexed in Qdrant only — they are not files
     in this repo, so do not grep the repo for them; if you need the full
-    document behind a hit, use get_doc with the hit's source and file;
-    otherwise call this tool again with a more specific question.
+    document behind a hit, use get_doc with the hit's source and file.
+    If the hits are not useful, do NOT repeat the same query — reformulate
+    once toward the framework/library concept; if still nothing useful,
+    stop querying and read the repo code.
     """
     if not query or not query.strip():
         return "ERROR: empty query — ask about something in the Godot/Nakama docs."
@@ -161,7 +167,10 @@ def get_doc(source: str, file: str, offset: int = 0) -> str:
     """Return part of one source document from the docs RAG.
 
     Use this after `query_docs` when you need the document behind a hit,
-    instead of grepping the repo for it. `source` and `file` are the exact
+    instead of grepping the repo for it. The staged documents are
+    framework/library docs only — they never contain this project's own
+    code, so never use this tool to look up project-specific files,
+    functions, RPCs, or names. `source` and `file` are the exact
     values from a `query_docs` hit (e.g. source "nakama-docs", file
     "docs/nakama/tutorials/unity/pirate-panic/matchmaking.md"). The file is
     read from the build's staging directory — the documents are not in this
