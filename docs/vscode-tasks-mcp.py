@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """docs/vscode-tasks-mcp.py — MCP server exposing the repo's VS Code tasks.
 
-Two tools, `list_tasks` and `run_task`: `list_tasks` returns every task
-(label, type, command, working directory, inputs, dependsOn); `run_task`
-runs one task by its exact label and returns the output.
+One MCP tool per task (38 tools, the godot-mcp pattern): each tool is
+one VS Code task, named after its label, and runs that task's exact
+baked command. There are no generic tools — no list, no run-by-label.
+The model picks the tool whose name matches the work, instead of
+needing to look a label up first.
 
 The task registry below is HARDCODED, hand-written from
 `.vscode/tasks.json` — the server never reads tasks.json at runtime, so
@@ -11,14 +13,14 @@ what Cline gets is exactly what this file says. If tasks.json changes,
 update the registry here to match (the registry is the single source of
 truth for this server; there is no runtime sync or generator).
 
-The model NEVER sees a task command as text to retype: it passes a label
-(and input values) to `run_task`, and this server executes the baked
-command. Only commands from this registry ever run — the model cannot
-pass an arbitrary command. Input values are shell-quoted (shell tasks)
-or passed as argv (process tasks), so a value cannot break out of the
-command. An omitted input falls back to its declared default, baked
-into the registry; only an input with no default errors out, telling
-Cline to ask the user in chat first.
+The model NEVER sees a task command as text to retype: it calls the
+task's own tool (passing input values as parameters), and this server
+executes the baked command. Only commands from this registry ever run —
+the model cannot pass an arbitrary command. Input values are
+shell-quoted (shell tasks) or passed as argv (process tasks), so a value
+cannot break out of the command. An omitted input falls back to its
+declared default, baked into the registry; only an input with no
+default errors out, telling Cline to ask the user in chat first.
 
 Runs over stdio under the RAG venv python (same as docs-rag):
 
@@ -30,7 +32,9 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Optional
+from typing import Annotated, Literal, Optional
+
+from pydantic import Field
 
 try:
     from mcp.server.mcpserver import MCPServer
@@ -51,8 +55,8 @@ OUTPUT_MAX_CHARS = 20000
 mcp = MCPServer("godotnakama-vscode-tasks")
 
 # Input definitions, hand-written from the "inputs" section of
-# .vscode/tasks.json. "default" is the value run_task uses when the
-# caller omits the input; an input with no default is required.
+# .vscode/tasks.json. "default" is the value a tool uses when the
+# caller omits the parameter; an input with no default is required.
 INPUTS = {
     "asepriteProjectSelect": {
         "type": "pickString",
@@ -523,7 +527,7 @@ def _resolve_inputs(task, inputs):
     A caller-supplied value wins; an omitted input falls back to its
     declared default from the registry. An input with no default and no
     supplied value is an error: the reply tells Cline to ask the user
-    in chat (ask_question) first and call run_task again.
+    in chat (ask_question) first and call the tool again.
     """
     values = {}
     notes = []
@@ -540,7 +544,7 @@ def _resolve_inputs(task, inputs):
                     return None, [], (
                         f"ERROR: input {input_id!r} must be one of "
                         f"{allowed} (got {value!r}). Ask the user to pick "
-                        "one in chat (ask_question) and call run_task again."
+                        "one in chat (ask_question) and call the tool again."
                     )
             values[input_id] = value
         elif spec.get("default") is not None:
@@ -554,7 +558,7 @@ def _resolve_inputs(task, inputs):
                 f"ERROR: task {task['label']!r} needs input {input_id!r} "
                 f"({spec.get('description', '')}) and it has no default. "
                 "Ask the user for the value in chat (ask_question) first, "
-                "then call run_task again with inputs={...}."
+                "then call the tool again with the parameter."
             )
     return values, notes, None
 
@@ -591,7 +595,7 @@ def _execute(task, values):
         return (False, False,
                 f"Task {label!r} is interactive: its command reads an "
                 "answer from the terminal, so it cannot run unattended "
-                "through run_task. Ask the user in chat whether to proceed; "
+                "through this server. Ask the user in chat whether to proceed; "
                 "if yes, run it from VS Code (Terminal > Run Task) instead.")
     if mode == "manual":
         spec = INPUTS[task["inputs"][0]]
@@ -681,69 +685,14 @@ def _collect_chain(label, seen=None, order=None):
     order.append(label)
     return order
 
-# structured_output=False: mcp 2.x duplicates the result into
-# structuredContent, doubling the tokens per call; plain text is enough.
-@mcp.tool(structured_output=False)
-def list_tasks() -> str:
-    """List every VS Code task this server can run, by exact label.
 
-    Use this to find the label to pass to `run_task`, and to see each
-    task's inputs (with defaults and options) and its dependsOn chain.
-    The list comes from the hardcoded registry in this file — it never
-    changes unless the file does.
+def _run_chain(label, inputs):
+    """Run a task and its dependsOn chain, dependencies first.
+
+    `inputs` maps input ids to values; None values mean "omitted" and
+    fall back to the declared default. Returns the combined output.
     """
-    lines = [f"VS Code tasks ({len(TASKS)}) — run one with run_task by "
-             "exact label:"]
-    for task in TASKS:
-        cwd = task.get("cwd") or "(repo root)"
-        parts = [f"- {task['label']} [{task['type']}] (cwd: {cwd})"]
-        if task.get("depends_on"):
-            parts.append("dependsOn: " + ", ".join(task["depends_on"]))
-        for input_id in task.get("inputs", []):
-            spec = INPUTS[input_id]
-            if spec["type"] == "command":
-                parts.append(f"input {input_id}: VS Code command "
-                             f"{spec['command']} {spec['args'][0]}")
-                continue
-            detail = (f"input {input_id} ({spec['type']}, "
-                      f"default {spec.get('default')!r})")
-            if spec.get("options"):
-                detail += " options: " + ", ".join(
-                    o["value"] for o in spec["options"])
-            parts.append(detail)
-        mode = task.get("mode", "run")
-        if mode != "run":
-            parts.append(f"mode: {mode}")
-        lines.append(" | ".join(parts))
-    lines.append(
-        "To run one, call run_task with the exact label. The server "
-        "executes the baked command — never retype it."
-    )
-    return "\n".join(lines)
-
-
-@mcp.tool(structured_output=False)
-def run_task(label: str, inputs: Optional[dict] = None) -> str:
-    """Run a VS Code task by its exact label.
-
-    Pass the task's exact label from `list_tasks` and, when the task
-    needs them, its input values as inputs={id: value}. The server looks
-    the label up in its hardcoded registry and executes the baked
-    command itself — the model NEVER sees the command as text to retype,
-    so it cannot paraphrase it. Only commands from the registry ever
-    run; there is no way to pass an arbitrary command. dependsOn tasks
-    run first, in order, each with its own exact command; if one fails,
-    the chain stops. An omitted input falls back to its declared
-    default; an input with no default returns an error telling Cline to
-    ask the user in chat (ask_question) first. Returns the output and
-    exit code of every step run.
-    """
-    if not label or not label.strip():
-        return "ERROR: run_task needs a task label — call list_tasks first."
-    label = label.strip()
-    if label not in _TASKS_BY_LABEL:
-        return (f"ERROR: no task labelled {label!r}. Call list_tasks for "
-                "the exact labels.")
+    inputs = {k: v for k, v in (inputs or {}).items() if v is not None}
     try:
         chain = _collect_chain(label)
     except KeyError as e:
@@ -773,6 +722,320 @@ def run_task(label: str, inputs: Optional[dict] = None) -> str:
             )
             return "\n\n".join(out)
     return "\n\n".join(out)
+
+
+# One MCP tool per VS Code task. Each tool is one task, named after its
+# label; the tool's parameters are the task's inputs (plus the inputs of
+# its dependsOn chain, which the server passes through). Tool names are
+# snake_case from the labels (".NET" reads as "dotnet", "&" as "and").
+# structured_output=False: mcp 2.x duplicates the result into
+# structuredContent, doubling the tokens per call; plain text is enough.
+@mcp.tool(structured_output=False)
+def environment_run_all_first_time_recommended_tasks(
+    godot_export_platform: Annotated[
+        Optional[Literal["Windows Desktop", "Linux", "macOS", "All"]],
+        Field(description="Select export platform (default: Windows Desktop)."),
+    ] = None,
+    plugin_name_input: Annotated[
+        Optional[str],
+        Field(description="Name of compiled plugin, without .so (default: backend)."),
+    ] = None,
+) -> str:
+    """Run all first-time setup tasks in order: skills, docs RAG, MCP servers, tools, templates, addons, build, export, Nakama, and the doctor checks."""
+    return _run_chain("Environment: Run all first time recommended tasks", {
+        "godotExportPlatform": godot_export_platform,
+        "pluginNameInput": plugin_name_input,
+    })
+
+
+@mcp.tool(structured_output=False)
+def skills_install() -> str:
+    """Install the project's agent skills."""
+    return _run_chain("Skills: Install", {})
+
+
+@mcp.tool(structured_output=False)
+def docs_build_rag() -> str:
+    """Build the docs RAG index in Qdrant."""
+    return _run_chain("Docs: Build RAG", {})
+
+
+@mcp.tool(structured_output=False)
+def mcp_install_servers() -> str:
+    """Install the Cline MCP servers configuration."""
+    return _run_chain("MCP: Install Servers", {})
+
+
+@mcp.tool(structured_output=False)
+def environment_run_doctor() -> str:
+    """Run the environment doctor checks and save a log."""
+    return _run_chain("Environment: Run Doctor", {})
+
+
+@mcp.tool(structured_output=False)
+def dotnet_restore_tools() -> str:
+    """Restore the .NET tools."""
+    return _run_chain(".NET: Restore Tools", {})
+
+
+@mcp.tool(structured_output=False)
+def dotnet_install_profiler() -> str:
+    """Install dotnet-trace globally if it is missing."""
+    return _run_chain(".NET: Install Profiler", {})
+
+
+@mcp.tool(structured_output=False)
+def aseprite_start(
+    aseprite_project_select: Annotated[
+        Optional[Literal["client/sample-game/assets", "."]],
+        Field(description="Select the working directory for Aseprite (default: client/sample-game/assets)."),
+    ] = None,
+) -> str:
+    """Open Aseprite in the selected project directory."""
+    return _run_chain("Aseprite: Start", {
+        "asepriteProjectSelect": aseprite_project_select,
+    })
+
+
+@mcp.tool(structured_output=False)
+def aseprite_install_languages() -> str:
+    """Install the Aseprite language files."""
+    return _run_chain("Aseprite: Install Languages", {})
+
+
+@mcp.tool(structured_output=False)
+def aseprite_install_tools() -> str:
+    """Install the Aseprite tools."""
+    return _run_chain("Aseprite: Install Tools", {})
+
+
+@mcp.tool(structured_output=False)
+def aseprite_fix_and_override_psd(
+    psd_file_path: Annotated[
+        Optional[str],
+        Field(description="Path of PSD file to repair, e.g. assets/personaje.psd (default: assets/)."),
+    ] = None,
+) -> str:
+    """Repair and re-save a PSD file with GIMP."""
+    return _run_chain("Aseprite: Fix and Override PSD", {
+        "psdFilePath": psd_file_path,
+    })
+
+
+@mcp.tool(structured_output=False)
+def inochi_start() -> str:
+    """Start Inochi Creator."""
+    return _run_chain("Inochi: Start", {})
+
+
+@mcp.tool(structured_output=False)
+def inochi_start_software_rendering() -> str:
+    """Start Inochi Creator with software rendering."""
+    return _run_chain("Inochi: Start (Software Rendering)", {})
+
+
+@mcp.tool(structured_output=False)
+def docker_view_logs_nakama_db(
+    service_log_select: Annotated[
+        Optional[Literal["nakama", "postgres", ""]],
+        Field(description="Select the service to view its real-time logs (default: nakama)."),
+    ] = None,
+    log_highlight: Annotated[
+        Optional[str],
+        Field(description="Text to highlight in blue color (default: go-project/main.go5)."),
+    ] = None,
+) -> str:
+    """Show the live logs of the Nakama server or the database."""
+    return _run_chain("Docker: View Logs (Nakama / DB)", {
+        "serviceLogSelect": service_log_select,
+        "logHighlight": log_highlight,
+    })
+
+
+@mcp.tool(structured_output=False)
+def git_simulate_clean() -> str:
+    """Preview what Git clean would delete, without deleting anything."""
+    return _run_chain("Git: Simulate Clean", {})
+
+
+@mcp.tool(structured_output=False)
+def git_clean() -> str:
+    """Delete untracked files. Asks first — this tool refuses and tells the user to confirm in chat instead. Simulates the clean first."""
+    return _run_chain("Git: Clean", {})
+
+
+@mcp.tool(structured_output=False)
+def godot_build() -> str:
+    """Build the Godot sample game."""
+    return _run_chain("Godot: Build", {})
+
+
+@mcp.tool(structured_output=False)
+def gdextension_initialize_submodules() -> str:
+    """Initialize the GDExtension git submodules."""
+    return _run_chain("GDExtension: Initialize Submodules", {})
+
+
+@mcp.tool(structured_output=False)
+def gdextension_clean_and_build_with_scons() -> str:
+    """Clean and rebuild the GDExtension with SCons."""
+    return _run_chain("GDExtension: Clean and Build with SCons", {})
+
+
+@mcp.tool(structured_output=False)
+def dotnet_test() -> str:
+    """Run the .NET tests."""
+    return _run_chain(".NET: Test", {})
+
+
+@mcp.tool(structured_output=False)
+def godot_export_game(
+    godot_export_platform: Annotated[
+        Optional[Literal["Windows Desktop", "Linux", "macOS", "All"]],
+        Field(description="Select export platform (default: Windows Desktop)."),
+    ] = None,
+) -> str:
+    """Export the game for the selected platform."""
+    return _run_chain("Godot: Export Game", {
+        "godotExportPlatform": godot_export_platform,
+    })
+
+
+@mcp.tool(structured_output=False)
+def godot_fix_game_input() -> str:
+    """Fix the Godot editor setting for game input."""
+    return _run_chain("Godot: Fix game input", {})
+
+
+@mcp.tool(structured_output=False)
+def godot_install_addons() -> str:
+    """Install the Godot addons."""
+    return _run_chain("Godot: Install Addons", {})
+
+
+@mcp.tool(structured_output=False)
+def godot_install_export_templates() -> str:
+    """Install the Godot export templates."""
+    return _run_chain("Godot: Install Export Templates", {})
+
+
+@mcp.tool(structured_output=False)
+def godot_start(
+    godot_project_select: Annotated[
+        Optional[Literal["client/sample-game", ""]],
+        Field(description="Select the Godot project to open (default: client/sample-game)."),
+    ] = None,
+) -> str:
+    """Open the Godot editor for the selected project."""
+    return _run_chain("Godot: Start", {
+        "godotProjectSelect": godot_project_select,
+    })
+
+
+@mcp.tool(structured_output=False)
+def godot_start_wayland(
+    godot_project_select: Annotated[
+        Optional[Literal["client/sample-game", ""]],
+        Field(description="Select the Godot project to open (default: client/sample-game)."),
+    ] = None,
+) -> str:
+    """Open the Godot editor for the selected project, on Wayland."""
+    return _run_chain("Godot: Start (Wayland)", {
+        "godotProjectSelect": godot_project_select,
+    })
+
+
+@mcp.tool(structured_output=False)
+def godot_start_profiler_server() -> str:
+    """Start the Godot profiler server. Builds the game first."""
+    return _run_chain("Godot: Start Profiler Server", {})
+
+
+@mcp.tool(structured_output=False)
+def godot_run_game_and_profile_direct() -> str:
+    """Run the game with profiling enabled. Starts the profiler server first."""
+    return _run_chain("Godot: Run Game & Profile (direct)", {})
+
+
+@mcp.tool(structured_output=False)
+def godot_run_game_and_profile_direct_wayland() -> str:
+    """Run the game with profiling enabled, on Wayland. Starts the profiler server first."""
+    return _run_chain("Godot: Run Game & Profile (direct / Wayland)", {})
+
+
+@mcp.tool(structured_output=False)
+def godot_stop_all_processes() -> str:
+    """Stop all running Godot processes."""
+    return _run_chain("Godot: Stop all processes", {})
+
+
+@mcp.tool(structured_output=False)
+def godot_stop_profiler_and_convert_trace(
+    trace_format_select: Annotated[
+        Optional[Literal["Chromium", "Speedscope", "NetTrace", "none"]],
+        Field(description="Select trace conversion format (default: Chromium)."),
+    ] = None,
+) -> str:
+    """Stop the profiler and convert the trace."""
+    return _run_chain("Godot: Stop Profiler & Convert Trace", {
+        "traceFormatSelect": trace_format_select,
+    })
+
+
+@mcp.tool(structured_output=False)
+def nakama_go_vendor() -> str:
+    """Vendor the Nakama Go dependencies."""
+    return _run_chain("Nakama: Go Vendor", {})
+
+
+@mcp.tool(structured_output=False)
+def nakama_test() -> str:
+    """Run the Nakama backend tests."""
+    return _run_chain("Nakama: Test", {})
+
+
+@mcp.tool(structured_output=False)
+def nakama_build_plugin(
+    plugin_name_input: Annotated[
+        Optional[str],
+        Field(description="Name of compiled plugin, without .so (default: backend)."),
+    ] = None,
+) -> str:
+    """Build the Nakama plugin."""
+    return _run_chain("Nakama: Build Plugin", {
+        "pluginNameInput": plugin_name_input,
+    })
+
+
+@mcp.tool(structured_output=False)
+def nakama_build_and_restart(
+    plugin_name_input: Annotated[
+        Optional[str],
+        Field(description="Name of compiled plugin, without .so (default: backend)."),
+    ] = None,
+) -> str:
+    """Rebuild the Nakama plugin and restart the server. Vendors the Go modules and builds the plugin first."""
+    return _run_chain("Nakama: Build & Restart", {
+        "pluginNameInput": plugin_name_input,
+    })
+
+
+@mcp.tool(structured_output=False)
+def nakama_restart_server() -> str:
+    """Restart the Nakama server."""
+    return _run_chain("Nakama: Restart Server", {})
+
+
+@mcp.tool(structured_output=False)
+def nakama_open_panel() -> str:
+    """Open the Nakama web panel. Returns the URL to open — the panel is a VS Code command, so this tool does not run anything."""
+    return _run_chain("Nakama: Open Panel", {})
+
+
+@mcp.tool(structured_output=False)
+def templates_instantiate() -> str:
+    """Create the template files that do not exist yet."""
+    return _run_chain("Templates: Instantiate", {})
 
 
 if __name__ == "__main__":

@@ -154,7 +154,7 @@ least friction possible.
 - Profiling: convert `.nettrace` files first —
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
-- VS Code tasks are run via the `run_task` MCP tool — see `.clinerules/vscode-tasks.md`. Call `list_tasks` first for the exact label, pass inputs as arguments, and prefer it over retyping the command with `run_commands`; ask the user for missing inputs in chat first.
+- VS Code tasks are run with their own tool on the `vscode-tasks` MCP server — see `.clinerules/vscode-tasks.md`. Pick the tool by name (one tool per task), pass inputs as its parameters, and prefer it over retyping the command with `run_commands`; ask the user for missing inputs in chat first.
 
 ### Visible by default
 
