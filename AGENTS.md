@@ -87,6 +87,17 @@ least friction possible.
   first (`query_docs`, then `get_doc` with `offset` paging) — only if
   the RAG has no answer, search the web. For questions outside the
   indexed docs, go to the web directly without touching the RAG.
+- Scope boundary: the RAG holds framework and library documentation
+  ONLY (Godot docs, Nakama docs, the 20 pinned libraries). It does
+  NOT contain this repository's own code, files, RPCs, or identifiers
+  — NEVER search the RAG for anything specific to this project. For
+  the project's own code, read the repo files directly (or grep the
+  repo). To learn how a framework concept works, query the RAG with
+  the framework concept, not the project's names for it.
+- If `query_docs` returns nothing useful, do NOT repeat the same
+  query. Reformulate once toward the framework/library concept; if
+  it still returns nothing useful, stop querying and read the repo
+  code.
 - Build it with the reproducible script:
   `bash docs/build-rag.sh` (or the "Docs: Build RAG" task, which
   runs right after "Skills: Install" in the first-time setup
