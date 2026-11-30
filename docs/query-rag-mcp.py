@@ -92,7 +92,9 @@ def _backends():
     return _embedder, _client
 
 
-@mcp.tool()
+# structured_output=False: mcp 2.x duplicates the result into
+# structuredContent, doubling the tokens per call; plain text is enough.
+@mcp.tool(structured_output=False)
 def query_docs(query: str, top: int = 3) -> str:
     """Search the GodotNakama documentation RAG for an answer to the user's question.
 
@@ -103,6 +105,9 @@ def query_docs(query: str, top: int = 3) -> str:
     from memory or grepping the repo. Returns the most relevant
     documentation chunks, each with a relevance score and its source file.
     If it returns no hits, say so instead of guessing.
+    The source documents are indexed in Qdrant only — they are not files
+    in this repo, so do not grep the repo for them; if you need more
+    detail, call this tool again with a more specific question.
     """
     if not query or not query.strip():
         return "ERROR: empty query — ask about something in the Godot/Nakama docs."
@@ -131,6 +136,11 @@ def query_docs(query: str, top: int = 3) -> str:
             f"{i}. score {h.score:.4f} — {h.payload.get('source')} — "
             f"{h.payload.get('file')}\n   {text[:1000]}"
         )
+    lines.append(
+        "Note: source docs are indexed in Qdrant only, not files in this "
+        "repo — do not grep for them; call query_docs again with a more "
+        "specific question if you need more."
+    )
     return "\n".join(lines)
 
 
