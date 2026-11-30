@@ -13,7 +13,8 @@
         "get_status",
         "search_tools",
         "list_scenes"
-      ]
+      ],
+      "timeout": 600
     },
     "docs-rag": {
       "command": "/home/ubuntu/.godotnakama-rag/venv/bin/python",
@@ -24,7 +25,8 @@
       "autoApprove": [
         "query_docs",
         "get_doc"
-      ]
+      ],
+      "timeout": 300
     },
     "vscode-tasks": {
       "command": "/home/ubuntu/.godotnakama-rag/venv/bin/python",
@@ -35,7 +37,8 @@
       "autoApprove": [
         "list_tasks",
         "run_task"
-      ]
+      ],
+      "timeout": 1800
     }
   }
 }
