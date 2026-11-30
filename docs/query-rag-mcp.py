@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """docs/query-rag-mcp.py — MCP server exposing the GodotNakama docs RAG.
 
-One read-only tool, `query_docs`: embed the question with Ollama
-(nomic-embed-text, 768-dim) and search the `godotnakama-docs` Qdrant
-collection, returning the top hits with score, source file and text.
-Runs over stdio under the RAG venv python:
+Two read-only tools, `query_docs` and `get_doc`: `query_docs` embeds the
+question with Ollama (nomic-embed-text, 768-dim) and searches the
+`godotnakama-docs` Qdrant collection, returning the top hits with score,
+source file and text. `get_doc` returns one source document in
+~12000-character pages (pass `offset` to keep reading). Runs over stdio
+under the RAG venv python:
 
     $HOME/.godotnakama-rag/venv/bin/python docs/query-rag-mcp.py
 
@@ -149,24 +151,35 @@ def query_docs(query: str, top: int = 3) -> str:
     lines.append(
         "Note: source docs are indexed in Qdrant only, not files in this "
         "repo — do not grep for them; use get_doc with a hit's source and "
-        "file for the full document."
+        "file for the document behind a hit."
     )
     return "\n".join(lines)
 
 
 @mcp.tool(structured_output=False)
-def get_doc(source: str, file: str) -> str:
-    """Return the full text of one source document from the docs RAG.
+def get_doc(source: str, file: str, offset: int = 0) -> str:
+    """Return part of one source document from the docs RAG.
 
-    Use this after `query_docs` when you need the complete document behind
-    a hit, instead of grepping the repo for it. `source` and `file` are the
-    exact values from a `query_docs` hit (e.g. source "nakama-docs", file
+    Use this after `query_docs` when you need the document behind a hit,
+    instead of grepping the repo for it. `source` and `file` are the exact
+    values from a `query_docs` hit (e.g. source "nakama-docs", file
     "docs/nakama/tutorials/unity/pirate-panic/matchmaking.md"). The file is
     read from the build's staging directory — the documents are not in this
-    repo. Returns the full text, capped at ~12000 characters.
+    repo. Returns up to ~12000 characters starting at `offset` (default 0,
+    the start of the document); the reply states the character range
+    returned and the document's total length. Re-calling with the same
+    offset returns the same text, so pass a larger offset to keep reading;
+    if you only need one section, prefer a more specific `query_docs` call
+    instead of paging through the whole document.
     """
     if not source or not source.strip() or not file or not file.strip():
         return "ERROR: get_doc needs a source and a file from a query_docs hit."
+    try:
+        offset = int(offset)
+    except (TypeError, ValueError):
+        return f"ERROR: offset must be an integer (got {offset!r})."
+    if offset < 0:
+        return f"ERROR: offset must be 0 or greater (got {offset})."
     if "/" in source or "\\" in source or source.strip() in (".", ".."):
         return f"ERROR: invalid source: {source!r}"
     stage_subdir = STAGE_DIR_OVERRIDES.get(source, source)
@@ -186,14 +199,21 @@ def get_doc(source: str, file: str) -> str:
         text = target.read_text(encoding="utf-8", errors="replace")
     except OSError as e:
         return f"ERROR: could not read {file!r}: {e}"
-    if len(text) > GET_DOC_MAX_CHARS:
+    total = len(text)
+    if offset >= total:
         return (
-            text[:GET_DOC_MAX_CHARS]
-            + f"\n\n[truncated: document is {len(text)} characters; "
-            "this is the first 12000. Ask query_docs a more specific "
-            "question for the part you need.]"
+            f"Document {file!r} ({source}) is {total} characters; offset "
+            f"{offset} is past the end — nothing more to read."
         )
-    return text
+    end = min(offset + GET_DOC_MAX_CHARS, total)
+    if end < total:
+        note = (
+            f"[chars {offset}–{end} of {total}; more remains — call get_doc "
+            f"again with offset={end} to continue.]"
+        )
+    else:
+        note = f"[chars {offset}–{end} of {total}; end of document.]"
+    return f"{note}\n\n{text[offset:end]}"
 
 
 if __name__ == "__main__":
