@@ -134,8 +134,12 @@ least friction possible.
 ## Testing
 
 - Unit/input tests use GUT. Simulate input with `Input.action_press()` /
-  `Input.parse_input_event()` in test scenes.
-- Run headless: `godot --headless --quit-after N` and read stdout/stderr.
+  `Input.parse_input_event()` in test scenes. GUT tests are not visual,
+  so they run headless as usual.
+- Verifying a change in the game is different: run it the visible way —
+  see "Visible by default" below. A headless run (`godot --headless`)
+  only checks for errors and shows nothing, so it is never, on its own,
+  the verification of a visible change.
 - Profiling: convert `.nettrace` files first —
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
@@ -166,8 +170,9 @@ PR — never block on a question.
 
 Client (C# / Godot):
 - `NewScript._Ready()` / `_Process(double)` — scene startup behavior:
-  Discord presence is set, no crash on load; test by running the scene
-  headless.
+  Discord presence is set, no crash on load; test by running the scene.
+  Headless is fine here — it is an error-only check, nothing visible to
+  verify.
 - `DependencyContainer.BuildContainer()` + `Provider.GetRequiredService<T>()`
   — DI registration: `BacktraceClient` and `DiscordRpcClient` singletons
   resolve.
