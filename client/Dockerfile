@@ -29,7 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ninja-build=1.11.1-2 \
     tmux=3.4-1ubuntu0.2 \
     zsh=5.9-6ubuntu2 \
-    jq=1.7.1-3ubuntu0.24.04.2 \
+    jq=1.7.1-3ubuntu0.24.04.3 \
     nano=7.2-2ubuntu0.2 \
     btop=1.3.0-1 \
     gimp=2.10.36-3ubuntu0.24.04.1 \
