@@ -57,6 +57,13 @@
       "timeout": 300,
       "type": "streamableHttp",
       "url": "http://localhost:3001/mcp"
+    },
+    "blackbox": {
+      "command": "node",
+      "args": ["/home/ubuntu/.blackbox/blackbox-mcp.js"],
+      "disabled": false,
+      "autoApprove": ["workspace_get_diagnostics"],
+      "timeout": 300
     }
   }
 }

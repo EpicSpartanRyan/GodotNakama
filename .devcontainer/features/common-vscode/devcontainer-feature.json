@@ -61,7 +61,8 @@
 
         // Agentic Development
         "saoudrizwan.claude-dev",
-        "ozzafar.debugmcpextension"
+        "ozzafar.debugmcpextension",
+        "akash-cx.blackbox-debug"
       ],
       "settings": {
         "searchOn.dockerHub": false,
