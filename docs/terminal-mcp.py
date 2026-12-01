@@ -301,9 +301,11 @@ REDIRECTS = [
     ),
     (
         re.compile(r"^npx\s+skills\s+(install|add)\b"),
-        "REDIRECT: call the vscode-tasks MCP tool `skills_install` with "
-        "no arguments. It installs the project's agent skills from the "
-        "locked versions.",
+        "REDIRECT: call the vscode-tasks MCP tool "
+        "`skills_and_mcp_servers_install` with no arguments. It installs "
+        "the project's agent skills from the locked versions and sets up "
+        "the two code-search MCP servers (the code-review-graph index "
+        "and the Semble search warm-up).",
     ),
     # GDExtension, Aseprite, addons.
     (

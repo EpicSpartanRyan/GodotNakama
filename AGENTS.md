@@ -66,8 +66,9 @@ least friction possible.
   `-p` must point at the folder containing `project.godot`
   (`client/sample-game`), not the repo root.
 - The settings file is versioned at `.vscode/cline_mcp_settings.json`
-  and installed by the "MCP: Install Servers" task (runs in the
-  first-time setup sequence, right after "Docs: Build RAG"). It only
+  and installed by the "MCP: Install Servers" task, which runs as a
+  dependency of "Skills and MCP Servers: Install" (first in the
+  first-time setup sequence). It only
   copies when `~/.cline/data/settings/cline_mcp_settings.json` does
   not exist yet, so servers added later are never overwritten.
 - **Cline does NOT read `.vscode/mcp.json`** — that file is for VS Code /
@@ -103,7 +104,7 @@ least friction possible.
   code.
 - Build it with the reproducible script:
   `bash docs/build-rag.sh` (or the "Docs: Build RAG" task, which
-  runs right after "Skills: Install" in the first-time setup
+  runs right after "Skills and MCP Servers: Install" in the first-time setup
   sequence).
 - `query_docs` searches hybrid: dense vectors + BM25 on the `text`
   payload, fused with RRF — exact class/API names now match. Measure
