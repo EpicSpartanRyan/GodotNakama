@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qdrant_client import QdrantClient
 
 from rag_embed import get_embedder
+from rag_search import SEARCH_PARAMS
 
 
 def main() -> int:
@@ -57,6 +58,7 @@ def main() -> int:
         hits = client.query_points(
             collection_name=args.collection,
             query=list(map(float, qvec)),
+            search_params=SEARCH_PARAMS,
             limit=args.top,
         ).points
         latencies.append(time.monotonic() - q0)
