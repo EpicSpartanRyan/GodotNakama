@@ -85,13 +85,14 @@
         "code-review-graph",
         "serve",
         "--tools",
-        "query_graph_tool,semantic_search_nodes_tool,detect_changes"
+        "get_minimal_context_tool,query_graph_tool,get_impact_radius_tool,detect_changes_tool"
       ],
       "disabled": false,
       "autoApprove": [
+        "get_minimal_context_tool",
         "query_graph_tool",
-        "semantic_search_nodes_tool",
-        "detect_changes"
+        "get_impact_radius_tool",
+        "detect_changes_tool"
       ],
       "timeout": 300
     }
