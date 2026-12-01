@@ -52,7 +52,10 @@ STREAM_CAPTURE_SECONDS = 15
 # the model's context.
 OUTPUT_MAX_CHARS = 20000
 
-mcp = MCPServer("godotnakama-vscode-tasks")
+mcp = MCPServer(
+    "godotnakama-vscode-tasks",
+    instructions="VS Code tasks for the GodotNakama repo. Call order: before any build, test, or run task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports.",
+)
 
 # Input definitions, hand-written from the "inputs" section of
 # .vscode/tasks.json. "default" is the value a tool uses when the
@@ -866,7 +869,7 @@ def git_clean() -> str:
 
 @mcp.tool(structured_output=False)
 def godot_build() -> str:
-    """Build the Godot C# game in client/sample-game. Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Build the Godot C# game in client/sample-game."""
     return _run_chain("Godot: Build", {})
 
 
@@ -878,13 +881,13 @@ def gdextension_initialize_submodules() -> str:
 
 @mcp.tool(structured_output=False)
 def gdextension_clean_and_build_with_scons() -> str:
-    """Clean and rebuild the GDExtension native code in client/gdextension with SCons. Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Clean and rebuild the GDExtension native code in client/gdextension with SCons."""
     return _run_chain("GDExtension: Clean and Build with SCons", {})
 
 
 @mcp.tool(structured_output=False)
 def dotnet_test() -> str:
-    """Run the .NET tests for the Godot C# game (the sample-game.Tests project in client/). Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Run the .NET tests for the Godot C# game (the sample-game.Tests project in client/)."""
     return _run_chain(".NET: Test", {})
 
 
@@ -895,7 +898,7 @@ def godot_export_game(
         Field(description="Select export platform (default: Windows Desktop)."),
     ] = None,
 ) -> str:
-    """Export the Godot game in client/sample-game for Windows, Linux, macOS, or all platforms. Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Export the Godot game in client/sample-game for Windows, Linux, macOS, or all platforms."""
     return _run_chain("Godot: Export Game", {
         "godotExportPlatform": godot_export_platform,
     })
@@ -947,19 +950,19 @@ def godot_start_wayland(
 
 @mcp.tool(structured_output=False)
 def godot_start_profiler_server() -> str:
-    """Start the Godot profiler server for the sample game in client/sample-game. Builds the game first. Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Start the Godot profiler server for the sample game in client/sample-game. Builds the game first."""
     return _run_chain("Godot: Start Profiler Server", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_run_game_and_profile_direct() -> str:
-    """Run the Godot game in client/sample-game with profiling enabled, in a visible window. Starts the profiler server first. Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Run the Godot game in client/sample-game with profiling enabled, in a visible window. Starts the profiler server first."""
     return _run_chain("Godot: Run Game & Profile (direct)", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_run_game_and_profile_direct_wayland() -> str:
-    """Run the Godot game in client/sample-game with profiling enabled, on Wayland, in a visible window. Starts the profiler server first. Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Run the Godot game in client/sample-game with profiling enabled, on Wayland, in a visible window. Starts the profiler server first."""
     return _run_chain("Godot: Run Game & Profile (direct / Wayland)", {})
 
 
@@ -990,7 +993,7 @@ def nakama_go_vendor() -> str:
 
 @mcp.tool(structured_output=False)
 def nakama_test() -> str:
-    """Run the tests of the Nakama server. The Go code in backend/ IS the Nakama server: the healthcheck RPC, every RPC, match handlers, modules, and all backend Go code. Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Run the tests of the Nakama server. The Go code in backend/ IS the Nakama server: the healthcheck RPC, every RPC, match handlers, modules, and all backend Go code."""
     return _run_chain("Nakama: Test", {})
 
 
@@ -1001,7 +1004,7 @@ def nakama_build_plugin(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """Build the Nakama server plugin from the Go code in backend/. Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Build the Nakama server plugin from the Go code in backend/."""
     return _run_chain("Nakama: Build Plugin", {
         "pluginNameInput": plugin_name_input,
     })
@@ -1014,7 +1017,7 @@ def nakama_build_and_restart(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """Rebuild the Nakama server plugin from the Go code in backend/ and restart the Nakama server. Vendors the Go modules and builds the plugin first. Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Rebuild the Nakama server plugin from the Go code in backend/ and restart the Nakama server. Vendors the Go modules and builds the plugin first."""
     return _run_chain("Nakama: Build & Restart", {
         "pluginNameInput": plugin_name_input,
     })
@@ -1022,7 +1025,7 @@ def nakama_build_and_restart(
 
 @mcp.tool(structured_output=False)
 def nakama_restart_server() -> str:
-    """Restart the Nakama server (the Docker container running the backend Go code). Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports."""
+    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Restart the Nakama server (the Docker container running the backend Go code)."""
     return _run_chain("Nakama: Restart Server", {})
 
 
