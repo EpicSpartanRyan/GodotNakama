@@ -34,3 +34,6 @@ client/gdextension/compile_commands.json
 .agents/
 **.pyc
 .qdrant-initialized
+
+# Local code intelligence graph (code-review-graph)
+.code-review-graph/

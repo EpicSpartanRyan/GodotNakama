@@ -64,6 +64,37 @@
       "disabled": false,
       "autoApprove": ["workspace_get_diagnostics"],
       "timeout": 300
+    },
+    "semble": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "semble[mcp]",
+        "semble"
+      ],
+      "disabled": false,
+      "autoApprove": [
+        "search",
+        "find_related"
+      ],
+      "timeout": 300
+    },
+    "code-review-graph": {
+      "command": "uvx",
+      "args": [
+        "code-review-graph",
+        "serve",
+        "--tools",
+        "get_minimal_context_tool,query_graph_tool,get_impact_radius_tool,detect_changes_tool"
+      ],
+      "disabled": false,
+      "autoApprove": [
+        "get_minimal_context_tool",
+        "query_graph_tool",
+        "get_impact_radius_tool",
+        "detect_changes_tool"
+      ],
+      "timeout": 300
     }
   }
 }
