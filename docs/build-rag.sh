@@ -15,6 +15,10 @@
 #      machine) and upserts them into the `godotnakama-docs` collection,
 #      one source at a time.
 #   3. Verifies retrieval with three test searches.
+#   4. Creates a BM25 full-text index (scoring) on the chunk `text`
+#      payload, so query_docs searches hybrid (dense + BM25, fused
+#      with RRF) — exact symbol names match. Existing collections get
+#      it from docs/ensure-bm25-index.py (no re-ingest).
 #
 # NOTE: this script does NOT install any agent skill. The qdrant skills
 # come from skills-lock.json via the "Skills: Install" task, which runs
@@ -325,6 +329,14 @@ reset_collection() {
   if ! curl -fsS --max-time 30 "$QDRANT_URL/collections/$COLLECTION" 2>>"$LOG_FILE" | \
       python3 -c "import json,sys; v=json.load(sys.stdin)['result']['config']['params']['vectors']; exit(0 if v else 1)"; then
     log "ERROR: collection $COLLECTION has no vectors config after create"
+    return 1
+  fi
+  # BM25 full-text index on the chunk `text` payload (hybrid search).
+  # No re-ingest for existing collections — run
+  # docs/ensure-bm25-index.py; a fresh build creates it here.
+  if ! "$PY" "$SCRIPT_DIR/ensure-bm25-index.py" \
+      --collection "$COLLECTION" --qdrant-url "$QDRANT_URL" >>"$LOG_FILE" 2>&1; then
+    log "ERROR: BM25 index creation failed — see $LOG_FILE"
     return 1
   fi
   log "collection $COLLECTION ready"

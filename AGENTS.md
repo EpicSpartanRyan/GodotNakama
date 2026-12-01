@@ -100,6 +100,10 @@ least friction possible.
   `bash docs/build-rag.sh` (or the "Docs: Build RAG" task, which
   runs right after "Skills: Install" in the first-time setup
   sequence).
+- `query_docs` searches hybrid: dense vectors + BM25 on the `text`
+  payload, fused with RRF — exact class/API names now match. Measure
+  it with `python docs/eval-rag-hybrid.py --mode both` (20 queries:
+  10 exact-name, 10 semantic; Recall@10/MRR dense vs hybrid).
 - The script downloads a pinned Qdrant 1.20.2 binary
   (sha256-verified), starts it as a warm server on
   http://localhost:6333, downloads the Godot + Nakama docs plus the
