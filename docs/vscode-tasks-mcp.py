@@ -25,12 +25,21 @@ default errors out, telling Cline to ask the user in chat first.
 Runs over stdio under the RAG venv python (same as docs-rag):
 
     /home/ubuntu/.godotnakama-rag/venv/bin/python docs/vscode-tasks-mcp.py
+
+Build, test, and run tools enforce a diagnostics gate: before running,
+the server asks the Blackbox MCP server for error-severity diagnostics
+and refuses to run when the editor reports any (see
+_diagnostics_gate). Rules and descriptions never enforced this, so the
+check lives in the tool itself, where the model cannot skip it.
 """
 
+import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Annotated, Literal, Optional
 
@@ -54,7 +63,7 @@ OUTPUT_MAX_CHARS = 20000
 
 mcp = MCPServer(
     "godotnakama-vscode-tasks",
-    instructions="VS Code tasks for the GodotNakama repo. Call order: before any build, test, or run task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports. Test runs do not compile the whole codebase, so errors outside the tested packages pass silently without this check.",
+    instructions="VS Code tasks for the GodotNakama repo. Build, test, and run tools check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuse to run if it reports errors. Test runs do not compile the whole codebase, so errors outside the tested packages pass silently without this check.",
 )
 
 # Input definitions, hand-written from the "inputs" section of
@@ -689,6 +698,227 @@ def _collect_chain(label, seen=None, order=None):
     return order
 
 
+# BEGIN DIAGNOSTICS GATE
+# Server-side enforcement of the diagnostics check. Build, test, and run
+# tools ask the Blackbox MCP server for error-severity diagnostics
+# before running, and refuse to run when the editor reports errors.
+# Rules, descriptions, server instructions, and even an explicit
+# in-chat commitment never enforced this (tests 7-11 all skipped the
+# check), so the check lives in the tool itself, where the model
+# cannot skip it. The gate speaks MCP over stdio to the Blackbox
+# launcher, exactly like Cline's own blackbox client does. When
+# Blackbox is missing or unreachable the gate fails OPEN (the task
+# runs, with a note) — the server must keep working on machines
+# without Blackbox installed. Only a successful diagnostics answer
+# reporting errors blocks the run.
+DIAGNOSTICS_GATE_TIMEOUT_SECONDS = 30
+DIAGNOSTICS_GATE_MAX_CHARS = 4000
+DIAGNOSTICS_GATE_MAX_ISSUES = 50
+
+
+def _blackbox_command():
+    """Command to start the Blackbox MCP server (node + launcher)."""
+    launcher = os.environ.get(
+        "BLACKBOX_MCP_LAUNCHER",
+        os.path.join(os.path.expanduser("~"), ".blackbox", "blackbox-mcp.js"),
+    )
+    node = shutil.which("node")
+    if node is None or not os.path.isfile(launcher):
+        return None
+    return [node, launcher]
+
+
+class _McpLineReader:
+    """Newline-delimited JSON reader over a subprocess stdout fd."""
+
+    def __init__(self, proc):
+        self._fd = proc.stdout.fileno()
+        self._buf = b""
+
+    def read_line(self, deadline):
+        """One decoded line before deadline, or None on timeout/EOF."""
+        try:
+            import select
+        except ImportError:
+            return None
+        while b"\n" not in self._buf:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            ready, _, _ = select.select([self._fd], [], [], remaining)
+            if not ready:
+                return None
+            chunk = os.read(self._fd, 4096)
+            if not chunk:
+                return None
+            self._buf += chunk
+        line, self._buf = self._buf.split(b"\n", 1)
+        return line.decode("utf-8", "replace")
+
+
+def _mcp_request(proc, reader, request_id, method, params, deadline):
+    """Send one JSON-RPC request; return its result, or None on failure."""
+    payload = {"jsonrpc": "2.0", "id": request_id, "method": method}
+    if params is not None:
+        payload["params"] = params
+    try:
+        proc.stdin.write((json.dumps(payload) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+    except (BrokenPipeError, OSError):
+        return None
+    while True:
+        line = reader.read_line(deadline)
+        if line is None:
+            return None
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("id") == request_id:
+            if "error" in msg:
+                return None
+            return msg.get("result")
+        # A notification (or another request): ignore it and keep waiting.
+
+
+def _query_blackbox_diagnostics(command, timeout):
+    """Ask Blackbox for error-severity diagnostics; None if unreachable.
+
+    Runs the MCP handshake (initialize, initialized notification,
+    tools/call workspace_get_diagnostics with severity "error") and
+    returns the tool's text answer. Any failure returns None: the
+    gate fails open when Blackbox cannot be reached.
+    """
+    deadline = time.monotonic() + timeout
+    try:
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            cwd=str(REPO_ROOT),
+        )
+    except OSError:
+        return None
+    try:
+        reader = _McpLineReader(proc)
+        result = _mcp_request(
+            proc, reader, 1, "initialize",
+            {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "vscode-tasks-diagnostics-gate", "version": "1.0.0"},
+            },
+            deadline,
+        )
+        if result is None:
+            return None
+        try:
+            proc.stdin.write(
+                (json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n").encode("utf-8")
+            )
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            return None
+        result = _mcp_request(
+            proc, reader, 2, "tools/call",
+            {"name": "workspace_get_diagnostics", "arguments": {"severity": "error"}},
+            deadline,
+        )
+        if not isinstance(result, dict):
+            return None
+        for item in result.get("content", []):
+            if isinstance(item, dict) and item.get("type") == "text":
+                return item.get("text", "")
+        return None
+    finally:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+
+
+def _parse_diagnostics(text):
+    """Parse a workspace_get_diagnostics answer into (count, lines).
+
+    The answer is the literal 'No diagnostics found' when clean, or a
+    JSON list of {file, issues: [{line, severity, message, source}]}.
+    Only error-severity issues count; warnings never block a run.
+    Unparseable non-empty output fails closed (counted as one issue
+    showing the raw answer) so the refusal names what it saw.
+    """
+    if text is None:
+        return 0, []
+    stripped = text.strip()
+    if not stripped or stripped == "No diagnostics found":
+        return 0, []
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return 1, [stripped[:DIAGNOSTICS_GATE_MAX_CHARS]]
+    if isinstance(data, list):
+        lines = []
+        for entry in data:
+            if not isinstance(entry, dict):
+                continue
+            path = entry.get("file", "?")
+            for issue in entry.get("issues", []):
+                if not isinstance(issue, dict):
+                    continue
+                if issue.get("severity", "error") != "error":
+                    continue
+                detail = f"{path}:{issue.get('line', '?')}: {issue.get('message', '')}"
+                if issue.get("source"):
+                    detail += f" [{issue['source']}]"
+                lines.append(detail)
+        return len(lines), lines[:DIAGNOSTICS_GATE_MAX_ISSUES]
+    if isinstance(data, dict) and not data:
+        return 0, []
+    return 1, [stripped[:DIAGNOSTICS_GATE_MAX_CHARS]]
+
+
+def _diagnostics_gate(command=None):
+    """Enforce the diagnostics check before a build/test/run task.
+
+    Returns (blocked, message): blocked True with a refusal listing the
+    errors when the editor reports any; blocked False with None when
+    the workspace is clean; blocked False with a one-line note when
+    Blackbox could not be reached, so the task still runs (fail open).
+    """
+    if command is None:
+        command = _blackbox_command()
+    if command is None:
+        return False, (
+            "NOTE: diagnostics could not be checked "
+            "(Blackbox MCP server not found); running the task without the check."
+        )
+    text = _query_blackbox_diagnostics(command, DIAGNOSTICS_GATE_TIMEOUT_SECONDS)
+    if text is None:
+        return False, (
+            "NOTE: diagnostics could not be checked "
+            "(Blackbox MCP server did not answer); running the task without the check."
+        )
+    count, lines = _parse_diagnostics(text)
+    if count == 0:
+        return False, None
+    shown = "\n".join(f"- {line}" for line in lines)
+    extra = f"\n- ... and {count - len(lines)} more" if count > len(lines) else ""
+    return True, (
+        f"REFUSED: the editor reports {count} error(s); the task did not run. "
+        "Fix these first, then run the task again:\n"
+        f"{shown}{extra}"
+    )
+
+
+# END DIAGNOSTICS GATE
+
+
 def _run_chain(label, inputs):
     """Run a task and its dependsOn chain, dependencies first.
 
@@ -725,6 +955,17 @@ def _run_chain(label, inputs):
             )
             return "\n\n".join(out)
     return "\n\n".join(out)
+
+
+def _run_chain_checked(label, inputs):
+    """Run a build/test/run task, enforcing the diagnostics gate first."""
+    blocked, message = _diagnostics_gate()
+    if blocked:
+        return message
+    out = _run_chain(label, inputs)
+    if message:
+        return f"{message}\n\n{out}"
+    return out
 
 
 # One MCP tool per VS Code task. Each tool is one task, named after its
@@ -869,8 +1110,8 @@ def git_clean() -> str:
 
 @mcp.tool(structured_output=False)
 def godot_build() -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the editor already knows the errors, so this task would run on code that is already known broken. Build the Godot C# game in client/sample-game."""
-    return _run_chain("Godot: Build", {})
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Build the Godot C# game in client/sample-game."""
+    return _run_chain_checked("Godot: Build", {})
 
 
 @mcp.tool(structured_output=False)
@@ -881,14 +1122,14 @@ def gdextension_initialize_submodules() -> str:
 
 @mcp.tool(structured_output=False)
 def gdextension_clean_and_build_with_scons() -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the editor already knows the errors, so this task would run on code that is already known broken. Clean and rebuild the GDExtension native code in client/gdextension with SCons."""
-    return _run_chain("GDExtension: Clean and Build with SCons", {})
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Clean and rebuild the GDExtension native code in client/gdextension with SCons."""
+    return _run_chain_checked("GDExtension: Clean and Build with SCons", {})
 
 
 @mcp.tool(structured_output=False)
 def dotnet_test() -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the test run does not compile the whole codebase, so errors outside the tested packages pass silently and surface later as broken builds and wasted debugging time. Run the .NET tests for the Godot C# game (the sample-game.Tests project in client/)."""
-    return _run_chain(".NET: Test", {})
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the test run does not compile the whole codebase, so errors outside the tested packages would pass silently. Run the .NET tests for the Godot C# game (the sample-game.Tests project in client/)."""
+    return _run_chain_checked(".NET: Test", {})
 
 
 @mcp.tool(structured_output=False)
@@ -898,8 +1139,8 @@ def godot_export_game(
         Field(description="Select export platform (default: Windows Desktop)."),
     ] = None,
 ) -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the editor already knows the errors, so this task would run on code that is already known broken. Export the Godot game in client/sample-game for Windows, Linux, macOS, or all platforms."""
-    return _run_chain("Godot: Export Game", {
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Export the Godot game in client/sample-game for Windows, Linux, macOS, or all platforms."""
+    return _run_chain_checked("Godot: Export Game", {
         "godotExportPlatform": godot_export_platform,
     })
 
@@ -950,20 +1191,20 @@ def godot_start_wayland(
 
 @mcp.tool(structured_output=False)
 def godot_start_profiler_server() -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the editor already knows the errors, so this task would run on code that is already known broken. Start the Godot profiler server for the sample game in client/sample-game. Builds the game first."""
-    return _run_chain("Godot: Start Profiler Server", {})
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Start the Godot profiler server for the sample game in client/sample-game. Builds the game first."""
+    return _run_chain_checked("Godot: Start Profiler Server", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_run_game_and_profile_direct() -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the editor already knows the errors, so this task would run on code that is already known broken. Run the Godot game in client/sample-game with profiling enabled, in a visible window. Starts the profiler server first."""
-    return _run_chain("Godot: Run Game & Profile (direct)", {})
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Run the Godot game in client/sample-game with profiling enabled, in a visible window. Starts the profiler server first."""
+    return _run_chain_checked("Godot: Run Game & Profile (direct)", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_run_game_and_profile_direct_wayland() -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the editor already knows the errors, so this task would run on code that is already known broken. Run the Godot game in client/sample-game with profiling enabled, on Wayland, in a visible window. Starts the profiler server first."""
-    return _run_chain("Godot: Run Game & Profile (direct / Wayland)", {})
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Run the Godot game in client/sample-game with profiling enabled, on Wayland, in a visible window. Starts the profiler server first."""
+    return _run_chain_checked("Godot: Run Game & Profile (direct / Wayland)", {})
 
 
 @mcp.tool(structured_output=False)
@@ -993,8 +1234,8 @@ def nakama_go_vendor() -> str:
 
 @mcp.tool(structured_output=False)
 def nakama_test() -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the test run does not compile the whole codebase, so errors outside the tested packages pass silently and surface later as broken builds and wasted debugging time. Run the tests of the Nakama server. The Go code in backend/ IS the Nakama server: the healthcheck RPC, every RPC, match handlers, modules, and all backend Go code."""
-    return _run_chain("Nakama: Test", {})
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the test run does not compile the whole codebase, so errors outside the tested packages would pass silently. Run the tests of the Nakama server. The Go code in backend/ IS the Nakama server: the healthcheck RPC, every RPC, match handlers, modules, and all backend Go code."""
+    return _run_chain_checked("Nakama: Test", {})
 
 
 @mcp.tool(structured_output=False)
@@ -1004,8 +1245,8 @@ def nakama_build_plugin(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the editor already knows the errors, so this task would run on code that is already known broken. Build the Nakama server plugin from the Go code in backend/."""
-    return _run_chain("Nakama: Build Plugin", {
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Build the Nakama server plugin from the Go code in backend/."""
+    return _run_chain_checked("Nakama: Build Plugin", {
         "pluginNameInput": plugin_name_input,
     })
 
@@ -1017,16 +1258,16 @@ def nakama_build_and_restart(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the editor already knows the errors, so this task would run on code that is already known broken. Rebuild the Nakama server plugin from the Go code in backend/ and restart the Nakama server. Vendors the Go modules and builds the plugin first."""
-    return _run_chain("Nakama: Build & Restart", {
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Rebuild the Nakama server plugin from the Go code in backend/ and restart the Nakama server. Vendors the Go modules and builds the plugin first."""
+    return _run_chain_checked("Nakama: Build & Restart", {
         "pluginNameInput": plugin_name_input,
     })
 
 
 @mcp.tool(structured_output=False)
 def nakama_restart_server() -> str:
-    """Before running this task, check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server when available, and fix what it reports — the editor already knows the errors, so this task would run on code that is already known broken. Restart the Nakama server (the Docker container running the backend Go code)."""
-    return _run_chain("Nakama: Restart Server", {})
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Restart the Nakama server (the Docker container running the backend Go code)."""
+    return _run_chain_checked("Nakama: Restart Server", {})
 
 
 @mcp.tool(structured_output=False)
