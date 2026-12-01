@@ -10,7 +10,11 @@ answer in the returned hits.
 - The collection is `godotnakama-docs` (22,738 points). A query with zero
   hits means an empty answer: report the empty result.
 - Answer Godot/Nakama/library questions from RAG hits. Keep memory and
-  repo greps for the project's own code.
+  the code-search tools for the project's own code: search content with
+  `search` on the `semble` MCP server, and ask the code graph with
+  `get_minimal_context_tool` or `query_graph_tool` on the
+  `code-review-graph` MCP server. The terminal redirects shell greps and
+  file listings to those tools — follow the REDIRECT.
 - Web search comes second: for Godot, Nakama, and indexed-source questions,
   check the RAG first — empty RAG means web time. For questions outside the
   indexed docs, go straight to the web.
@@ -24,8 +28,9 @@ answer in the returned hits.
   the project's own code (e.g. "godotnakama go-project backend healthcheck
   rpc") matches zero documents — the project's own code sits outside the
   collection.
-- Read the project's own code from the repo files directly (or grep the
-  repo). Learn a framework concept (e.g. how Nakama registers an RPC) by
+- Read the project's own code from the repo files directly, or find it
+  with Semble (`search`) and the code graph (`get_minimal_context_tool`,
+  `query_graph_tool`). Learn a framework concept (e.g. how Nakama registers an RPC) by
   querying the RAG with the framework concept, using the framework's own
   names for it.
 - Errors in the code are the exception to repo grep: they go to

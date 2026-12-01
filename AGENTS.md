@@ -90,10 +90,12 @@ least friction possible.
   and that alone (Godot docs, Nakama docs, the 20 pinned libraries).
   The project's own code, files, RPCs, and identifiers live outside
   the collection. Query the RAG with framework concepts only. For the
-  project's own code, read the repo files directly (or grep the repo).
-  Errors in the code are the exception: they go to `workspace_get_diagnostics`
-  (see `.clinerules/diagnostics.md`) — diagnostics reports the editor's
-  errors, a repo grep only finds the word "error".
+  project's own code, read the repo files directly, or find it with
+  Semble (`search`) and the code graph (`get_minimal_context_tool`,
+  `query_graph_tool`). Errors in the code are the exception: they go to
+  `workspace_get_diagnostics` (see `.clinerules/diagnostics.md`) —
+  diagnostics reports the editor's errors; a repo grep only finds the
+  word "error".
   To learn how a framework concept works, query the RAG with the
   framework concept, using the framework's own names for it.
 - A `query_docs` call with zero useful hits gets one reformulation,

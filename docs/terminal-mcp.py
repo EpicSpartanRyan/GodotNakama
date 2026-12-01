@@ -6,7 +6,7 @@ built-in terminal is disabled, so this server is the only shell Cline
 has — there is no other way to run a command.
 
 Before running anything, the server checks the command against a
-hardcoded table of 60 patterns (hand-written from
+hardcoded table of 72 patterns (hand-written from
 `intercept-list.md` — the server never reads that file or any config
 at runtime, so what Cline gets is exactly what this file says). A
 match means the command belongs to a deterministic MCP tool instead:
@@ -52,13 +52,25 @@ OUTPUT_MAX_CHARS = 20000
 
 mcp = MCPServer("terminal")
 
+# A value flag (`-n 20`, `-c 100`, `--lines=20`) is consumed as one
+# unit, so a bare `head -n 20` — stdin, no file — does not look like
+# it names a file. _FILE_ARG matches the first non-flag token after
+# the command and its flags. The token must contain a letter, dot,
+# slash or tilde, so a bare number (`-n 20`, `+10`) never poses as a
+# file: a file named only with digits fails open and runs instead.
+_VALUE_FLAG = r"(?:-[A-Za-z]+\s+\d+|-\d+|-[A-Za-z]+|--[\w-]+(?:=\S+|\s+\d+)?)"
+_FILE_ARG = r"(?:\s+" + _VALUE_FLAG + r")*\s+(?!-)(?=\S*[A-Za-z_./~])\S"
+
 # Redirect table: (pattern, message), hardcoded, in specificity order
 # — the most specific pattern first, so `git clean -n` reaches the
 # simulate tool instead of the clean tool, and `godot --export-release`
 # reaches the export tool instead of the visible-run tool. The first
 # match wins. Every message starts with REDIRECT: and names the exact
 # MCP tool (and server, when it is not vscode-tasks) plus the
-# arguments to call.
+# arguments to call. An entry may carry a third element, True, meaning
+# first-segment-only: it matches only the first segment of the command,
+# so `cmd | rg pattern` (filtering a pipe) passes through while a bare
+# `rg pattern` (searching the tree) redirects.
 REDIRECTS = [
     # Git — dry-run clean first, then the real clean.
     (
@@ -460,15 +472,115 @@ REDIRECTS = [
         "REDIRECT: use the `editor` tool to write the file. It creates "
         "and edits files in the workspace.",
     ),
+    # File discovery goes to the code graph, not to shell listings.
+    # `rg --files` first, so it reaches the graph instead of the
+    # Semble search below. A bare `ls` of one directory passes through:
+    # it is cheap and usually checks a build output, not the code. A
+    # `find` with -delete/-exec passes through too: that acts on files
+    # instead of discovering them.
     (
-        re.compile(r"^(cat|head|tail)\b|^sed\s+-n\b"),
+        re.compile(r"^rg\b.*--files\b"),
+        "REDIRECT: call the code-review-graph MCP tool "
+        "`get_minimal_context_tool` with the `task` parameter describing "
+        "what you are looking for. It returns the compact task-scoped "
+        "context: the files that matter, without listing the whole tree.",
+        True,
+    ),
+    (
+        re.compile(r"^ls\b.*(?:\s-[a-zA-Z]*R\b|\s--recursive\b|\*)"),
+        "REDIRECT: call the code-review-graph MCP tool "
+        "`get_minimal_context_tool` with the `task` parameter describing "
+        "what you are looking for. It returns the compact task-scoped "
+        "context: the files that matter, without listing the whole tree.",
+    ),
+    (
+        re.compile(r"^find\b(?!.*\s-(?:delete|exec|execdir)\b)"),
+        "REDIRECT: call the code-review-graph MCP tool "
+        "`get_minimal_context_tool` with the `task` parameter describing "
+        "what you are looking for. It returns the compact task-scoped "
+        "context: the files that matter, without listing the whole tree.",
+    ),
+    (
+        re.compile(r"^(tree|fd|locate)\b"),
+        "REDIRECT: call the code-review-graph MCP tool "
+        "`get_minimal_context_tool` with the `task` parameter describing "
+        "what you are looking for. It returns the compact task-scoped "
+        "context: the files that matter, without listing the whole tree.",
+    ),
+    (
+        re.compile(r"^git\s+ls-files\b"),
+        "REDIRECT: call the code-review-graph MCP tool "
+        "`get_minimal_context_tool` with the `task` parameter describing "
+        "what you are looking for. It returns the compact task-scoped "
+        "context: the files that matter, without listing the whole tree.",
+    ),
+    # Content search goes to Semble, not to shell grep. A grep needs a
+    # file argument or a recursive flag: a bare `grep pattern` reads
+    # stdin (a pipe filter), and a recursive grep over logs/ reads logs,
+    # so both pass through. `rg` searches the tree with a bare pattern,
+    # so it redirects from the first segment only: `cmd | rg pattern`
+    # filters a pipe and passes through.
+    (
+        re.compile(r"^grep\b(?!.*(?:\s|/)logs/).*\s-[a-zA-Z]*[rR][a-zA-Z]*\b"),
+        "REDIRECT: call the semble MCP tool `search` with the question "
+        "as `query` and the repo root as `repo`. It returns the relevant "
+        "code snippets with file paths and line numbers — navigate "
+        "directly to those locations; do not grep for the same content.",
+    ),
+    (
+        re.compile(r"^grep\b(?!.*(?:\s|/)logs/).*--recursive\b"),
+        "REDIRECT: call the semble MCP tool `search` with the question "
+        "as `query` and the repo root as `repo`. It returns the relevant "
+        "code snippets with file paths and line numbers — navigate "
+        "directly to those locations; do not grep for the same content.",
+    ),
+    (
+        re.compile(
+            r"^grep\b(?!.*(?:\s|/)logs/)(?:\s+(?:-\S+))*\s+(?!-)\S+"
+            r".*\s+(?!-)(?=\S*[A-Za-z_./~])\S+"
+        ),
+        "REDIRECT: call the semble MCP tool `search` with the question "
+        "as `query` and the repo root as `repo`. It returns the relevant "
+        "code snippets with file paths and line numbers — navigate "
+        "directly to those locations; do not grep for the same content.",
+    ),
+    (
+        re.compile(r"^rg\b(?!.*(?:\s|/)logs/)(?:\s+(?:-\S+))*\s+(?!-)\S+"),
+        "REDIRECT: call the semble MCP tool `search` with the question "
+        "as `query` and the repo root as `repo`. It returns the relevant "
+        "code snippets with file paths and line numbers — navigate "
+        "directly to those locations; do not grep for the same content.",
+        True,
+    ),
+    # Whole-file reads go to the file tools, not to shell readers. Each
+    # pattern requires a file argument: a bare `head -n 20` or `cat` on a
+    # pipe reads stdin and passes through. `awk` stays out on purpose:
+    # its program text splits into tokens, so no pattern can tell the
+    # program from the file.
+    (
+        re.compile(r"^cat\b" + _FILE_ARG),
         "REDIRECT: use the `read_files` tool to read the file. It "
         "returns the file contents directly.",
     ),
     (
-        re.compile(r"^(grep|rg)\b"),
-        "REDIRECT: use the `search_codebase` tool to search the repo. It "
-        "searches the workspace files directly.",
+        re.compile(r"^head\b" + _FILE_ARG),
+        "REDIRECT: use the `read_files` tool to read the file. It "
+        "returns the file contents directly.",
+    ),
+    (
+        re.compile(r"^tail\b" + _FILE_ARG),
+        "REDIRECT: use the `read_files` tool to read the file. It "
+        "returns the file contents directly.",
+    ),
+    (
+        re.compile(r"^sed\s+-n\s+(?:-e\s+)?\S+\s+(?!-)(?=\S*[A-Za-z_./~])\S"),
+        "REDIRECT: use the `read_files` tool to read the file. It "
+        "returns the file contents directly.",
+    ),
+    (
+        re.compile(r"^(less|more|bat)\b" + _FILE_ARG),
+        "REDIRECT: use the `read_files` tool to read the file. It "
+        "returns the file contents directly.",
     ),
 ]
 
@@ -566,11 +678,14 @@ def _strip_cd_prefix(command):
 def _find_redirect(command):
     """First matching redirect message for the command, else None."""
     command = _strip_cd_prefix(command)
-    for segment in _split_segments(command):
+    for idx, segment in enumerate(_split_segments(command)):
         segment = _normalize_segment(segment)
         if not segment:
             continue
-        for pattern, message in REDIRECTS:
+        for entry in REDIRECTS:
+            pattern, message = entry[0], entry[1]
+            if len(entry) > 2 and entry[2] and idx > 0:
+                continue
             if pattern.search(segment):
                 return (message + " The command stayed unrun: the named "
                         "tool's output is the only result for this step.")
