@@ -844,52 +844,79 @@ def _query_blackbox_diagnostics(command, timeout):
             pass
 
 
+def _relative_path(path):
+    """Workspace-relative path when inside the repo, else as given."""
+    try:
+        return str(Path(path).relative_to(REPO_ROOT))
+    except (ValueError, TypeError):
+        return path
+
+
 def _parse_diagnostics(text):
-    """Parse a workspace_get_diagnostics answer into (count, lines).
+    """Parse a workspace_get_diagnostics answer into (count, sections, files).
 
     The answer is the literal 'No diagnostics found' when clean, or a
     JSON list of {file, issues: [{line, severity, message, source}]}.
     Only error-severity issues count; warnings never block a run.
-    Unparseable non-empty output fails closed (counted as one issue
-    showing the raw answer) so the refusal names what it saw.
+    `sections` is one formatted block per file with problems
+    ("path (N errors):" followed by "- line L: message [source]"
+    lines), `files` is how many files that is (None when the answer
+    was not parseable). Unparseable non-empty output fails closed
+    (counted as one issue showing the raw answer) so the refusal
+    names what it saw.
     """
     if text is None:
-        return 0, []
+        return 0, [], 0
     stripped = text.strip()
     if not stripped or stripped == "No diagnostics found":
-        return 0, []
+        return 0, [], 0
     try:
         data = json.loads(stripped)
     except ValueError:
-        return 1, [stripped[:DIAGNOSTICS_GATE_MAX_CHARS]]
+        return 1, [stripped[:DIAGNOSTICS_GATE_MAX_CHARS]], None
     if isinstance(data, list):
-        lines = []
+        flat = []
         for entry in data:
             if not isinstance(entry, dict):
                 continue
-            path = entry.get("file", "?")
+            path = _relative_path(entry.get("file", "?"))
             for issue in entry.get("issues", []):
                 if not isinstance(issue, dict):
                     continue
                 if issue.get("severity", "error") != "error":
                     continue
-                detail = f"{path}:{issue.get('line', '?')}: {issue.get('message', '')}"
+                detail = f"line {issue.get('line', '?')}: {issue.get('message', '')}"
                 if issue.get("source"):
                     detail += f" [{issue['source']}]"
-                lines.append(detail)
-        return len(lines), lines[:DIAGNOSTICS_GATE_MAX_ISSUES]
+                flat.append((path, detail))
+        count = len(flat)
+        shown = flat[:DIAGNOSTICS_GATE_MAX_ISSUES]
+        grouped = {}
+        order = []
+        for path, detail in shown:
+            if path not in grouped:
+                grouped[path] = []
+                order.append(path)
+            grouped[path].append(detail)
+        sections = [
+            f"{path} ({len(grouped[path])} error{'s' if len(grouped[path]) != 1 else ''}):\n"
+            + "\n".join(f"- {d}" for d in grouped[path])
+            for path in order
+        ]
+        return count, sections, len({p for p, _ in flat})
     if isinstance(data, dict) and not data:
-        return 0, []
-    return 1, [stripped[:DIAGNOSTICS_GATE_MAX_CHARS]]
+        return 0, [], 0
+    return 1, [stripped[:DIAGNOSTICS_GATE_MAX_CHARS]], None
 
 
-def _diagnostics_gate(command=None):
+def _diagnostics_gate(command=None, task_label=None):
     """Enforce the diagnostics check before a build/test/run task.
 
-    Returns (blocked, message): blocked True with a refusal listing the
-    errors when the editor reports any; blocked False with None when
-    the workspace is clean; blocked False with a one-line note when
-    Blackbox could not be reached, so the task still runs (fail open).
+    Returns (blocked, message): blocked True with a refusal naming the
+    task, what was checked, and the errors grouped by file when the
+    editor reports any; blocked False with None when the workspace is
+    clean; blocked False with a one-line note when Blackbox could not
+    be reached, so the task still runs (fail open).
     """
     if command is None:
         command = _blackbox_command()
@@ -904,15 +931,24 @@ def _diagnostics_gate(command=None):
             "NOTE: diagnostics could not be checked "
             "(Blackbox MCP server did not answer); running the task without the check."
         )
-    count, lines = _parse_diagnostics(text)
+    count, sections, files = _parse_diagnostics(text)
     if count == 0:
         return False, None
-    shown = "\n".join(f"- {line}" for line in lines)
-    extra = f"\n- ... and {count - len(lines)} more" if count > len(lines) else ""
+    task = task_label or "the task"
+    where = f" in {files} file(s)" if files else ""
+    extra = (
+        f"\n\n- ... and {count - DIAGNOSTICS_GATE_MAX_ISSUES} more error(s) not shown"
+        if count > DIAGNOSTICS_GATE_MAX_ISSUES
+        else ""
+    )
     return True, (
-        f"REFUSED: the editor reports {count} error(s); the task did not run. "
-        "Fix these first, then run the task again:\n"
-        f"{shown}{extra}"
+        f"REFUSED: {task} did not run — the editor reports "
+        f"{count} error(s){where}.\n"
+        "Checked with workspace_get_diagnostics (errors only) on the blackbox "
+        "MCP server before running; nothing was executed. Fix the errors, "
+        "then run the task again.\n\n"
+        + "\n\n".join(sections)
+        + extra
     )
 
 
@@ -959,7 +995,7 @@ def _run_chain(label, inputs):
 
 def _run_chain_checked(label, inputs):
     """Run a build/test/run task, enforcing the diagnostics gate first."""
-    blocked, message = _diagnostics_gate()
+    blocked, message = _diagnostics_gate(task_label=label)
     if blocked:
         return message
     out = _run_chain(label, inputs)
