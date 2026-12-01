@@ -29,8 +29,6 @@ from qdrant_client.models import (
     Fusion,
     FusionQuery,
     Prefetch,
-    QuantizationSearchParams,
-    SearchParams,
     TextIndexParams,
     TextQuery,
     TokenizerType,
@@ -41,16 +39,6 @@ BM25_FIELD = "text"
 # prefetch_limit >= final_limit x chunks-per-document, and chunks here
 # are ~2000 chars, so 20 is ample for top <= 10.
 HYBRID_PREFETCH_LIMIT = 20
-# int8 + rescore (quantized vectors are searched first, then the top
-# candidates are rescored against the stored original vectors, so
-# Recall@10 stays ~1.00). The rescore lives HERE, in the query path —
-# a reindex or a quantization change can never silently drop it.
-# oversampling=2.0 pulls 2x candidates into the rescore pool; hnsw_ef
-# is Qdrant's default (128), stated explicitly so it is tunable.
-SEARCH_PARAMS = SearchParams(
-    hnsw_ef=128,
-    quantization=QuantizationSearchParams(rescore=True, oversampling=2.0),
-)
 
 
 class BM25IndexMissing(RuntimeError):
@@ -99,7 +87,6 @@ def search_dense(client, embedder, collection_name: str, query: str, top: int) -
     return client.query_points(
         collection_name=collection_name,
         query=list(map(float, qvec)),
-        search_params=SEARCH_PARAMS,
         limit=top,
     ).points
 
@@ -128,15 +115,7 @@ def search_hybrid(
     return client.query_points(
         collection_name=collection_name,
         prefetch=[
-            # The rescore params sit on the dense prefetch, not on the
-            # outer query: the outer query is an RRF fusion (no vector
-            # search of its own), so top-level search_params would be
-            # inert here. The text prefetch needs no vector params.
-            Prefetch(
-                query=list(map(float, qvec)),
-                limit=prefetch_limit,
-                params=SEARCH_PARAMS,
-            ),
+            Prefetch(query=list(map(float, qvec)), limit=prefetch_limit),
             Prefetch(
                 query=TextQuery(text=query),
                 using=BM25_FIELD,

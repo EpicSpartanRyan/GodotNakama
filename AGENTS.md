@@ -104,11 +104,6 @@ least friction possible.
   payload, fused with RRF — exact class/API names now match. Measure
   it with `python docs/eval-rag-hybrid.py --mode both` (20 queries:
   10 exact-name, 10 semantic; Recall@10/MRR dense vs hybrid).
-- Vectors are stored int8-quantized (Scalar, quantile 0.99,
-  always_ram) with rescore in the query path (oversampling 2.0,
-  hnsw_ef 128) — Recall@10 stays ~1.00 while RAM drops 4x. Re-run
-  `python docs/eval-rag-hybrid.py --mode both` after enabling it on
-  the live collection to confirm the recall holds.
 - The script downloads a pinned Qdrant 1.20.2 binary
   (sha256-verified), starts it as a warm server on
   http://localhost:6333, downloads the Godot + Nakama docs plus the

@@ -320,15 +320,15 @@ reset_collection() {
   local code
   code=$(curl -sS --max-time 30 -o "$LOG_DIR/.curl-out" -w "%{http_code}" -X PUT \
     "$QDRANT_URL/collections/$COLLECTION" -H 'Content-Type: application/json' \
-    -d "{\"vectors\":{\"size\":$EMBED_DIMS,\"distance\":\"Cosine\"},\"quantization_config\":{\"scalar\":{\"type\":\"int8\",\"quantile\":0.99,\"always_ram\":true}}}") || {
+    -d "{\"vectors\":{\"size\":$EMBED_DIMS,\"distance\":\"Cosine\"}}") || {
     log "ERROR: collection create request failed"; return 1; }
   [ "$code" = "200" ] || { log "ERROR: collection create returned HTTP $code"; return 1; }
   # Qdrant silently ignores unknown fields (e.g. `vectors_config` instead
   # of `vectors`) and creates a vector-less collection that still returns
   # 200 — verify the vectors config actually landed.
   if ! curl -fsS --max-time 30 "$QDRANT_URL/collections/$COLLECTION" 2>>"$LOG_FILE" | \
-      python3 -c "import json,sys; cfg=json.load(sys.stdin)['result']['config']; v=cfg['params']['vectors']; q=cfg.get('quantization_config'); exit(0 if v and q else 1)"; then
-    log "ERROR: collection $COLLECTION has no vectors or quantization config after create"
+      python3 -c "import json,sys; v=json.load(sys.stdin)['result']['config']['params']['vectors']; exit(0 if v else 1)"; then
+    log "ERROR: collection $COLLECTION has no vectors config after create"
     return 1
   fi
   # BM25 full-text index on the chunk `text` payload (hybrid search).

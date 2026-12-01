@@ -156,15 +156,6 @@ def main() -> int:
               file=sys.stderr)
         return 1
 
-    # Report the collection's quantization so the numbers are read
-    # against the right configuration (int8 + rescore vs float32).
-    try:
-        info = client.get_collection(collection_name=args.collection)
-        quant = info.config.quantization_config
-        print(f"collection {args.collection!r}: quantization={quant if quant is not None else 'none (float32 vectors)'}")
-    except Exception:  # noqa: BLE001 - CLI: status is informational only
-        print(f"collection {args.collection!r}: quantization status unknown")
-
     modes = ["dense", "hybrid"] if args.mode == "both" else [args.mode]
     results = {}
     for mode in modes:
