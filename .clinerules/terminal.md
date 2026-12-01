@@ -6,6 +6,9 @@ server's `terminal__shell` tool.
 
 - Call `terminal__shell` for every shell command — builds, tests, git,
   docker, logs, file reads by shell, everything.
+- Before running a build, test, or run command, call
+  `workspace_get_diagnostics` on the `blackbox` MCP server first and fix
+  what it reports (see `.clinerules/diagnostics.md`).
 - When `terminal__shell` returns a result starting with `REDIRECT:`, call
   the MCP tool it names, with the arguments it names, and use that
   result as the outcome of the step.

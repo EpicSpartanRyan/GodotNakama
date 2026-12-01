@@ -6,6 +6,12 @@ own tool on the `vscode-tasks` MCP server. Call the tool directly, by name.
 One tool per task: `nakama_test` runs "Nakama: Test", `godot_build` runs
 "Godot: Build". The tool IS the task.
 
+Before calling a build, test, or run task tool, call
+`workspace_get_diagnostics` on the `blackbox` MCP server first and fix
+what it reports (see `.clinerules/diagnostics.md`). `environment_run_doctor`
+checks the environment setup, not code errors — code errors go to
+`workspace_get_diagnostics`.
+
 Area to tool — match the work to the area, call the tool of that area:
 
 - Go code in `backend/` IS the Nakama server: RPCs (`healthcheck` and

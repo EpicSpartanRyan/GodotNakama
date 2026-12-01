@@ -28,5 +28,9 @@ answer in the returned hits.
   repo). Learn a framework concept (e.g. how Nakama registers an RPC) by
   querying the RAG with the framework concept, using the framework's own
   names for it.
+- Errors in the code are the exception to repo grep: they go to
+  `workspace_get_diagnostics` on the `blackbox` MCP server (see
+  `.clinerules/diagnostics.md`). Diagnostics reports the editor's errors; a
+  repo grep only finds the word "error".
 - A `query_docs` call with zero useful hits gets one reformulation,
   toward the framework/library concept. After that, read the repo code.
