@@ -91,6 +91,9 @@ least friction possible.
   The project's own code, files, RPCs, and identifiers live outside
   the collection. Query the RAG with framework concepts only. For the
   project's own code, read the repo files directly (or grep the repo).
+  Errors in the code are the exception: they go to `workspace_get_diagnostics`
+  (see `.clinerules/diagnostics.md`) — diagnostics reports the editor's
+  errors, a repo grep only finds the word "error".
   To learn how a framework concept works, query the RAG with the
   framework concept, using the framework's own names for it.
 - A `query_docs` call with zero useful hits gets one reformulation,
@@ -160,8 +163,8 @@ least friction possible.
 - Profiling: convert `.nettrace` files first —
   `dotnet-trace convert *.nettrace --format speedscope` — then read the
   JSON.
-- Run VS Code tasks with their own tool on the `vscode-tasks` MCP server — see `.clinerules/vscode-tasks.md`. Pick the tool by name (one tool per task), pass inputs as its parameters, and reach for it before retyping the command with `run_commands`; ask the user for missing inputs in chat first. Match the work to the area: Go code in `backend/` IS the Nakama server — test it with `nakama_test`, rebuild the plugin and restart it with `nakama_build_and_restart`; C# and Godot work in `client/sample-game` goes through the Godot tools.
-- The terminal MCP server is the only shell: run every shell command through its `terminal__shell` tool — see `.clinerules/terminal.md`. When `terminal__shell` returns a REDIRECT, the command stayed unrun: call the MCP tool it names and report only what that tool returns.
+- Run VS Code tasks with their own tool on the `vscode-tasks` MCP server — see `.clinerules/vscode-tasks.md`. Pick the tool by name (one tool per task), pass inputs as its parameters, and reach for it before retyping the command with `run_commands`; ask the user for missing inputs in chat first. Match the work to the area: Go code in `backend/` IS the Nakama server — test it with `nakama_test`, rebuild the plugin and restart it with `nakama_build_and_restart`; C# and Godot work in `client/sample-game` goes through the Godot tools. Before a build, test, or run task, call `workspace_get_diagnostics` first and fix what it reports (see `.clinerules/diagnostics.md`).
+- The terminal MCP server is the only shell: run every shell command through its `terminal__shell` tool — see `.clinerules/terminal.md`. When `terminal__shell` returns a REDIRECT, the command stayed unrun: call the MCP tool it names and report only what that tool returns. Before a build, test, or run command, call `workspace_get_diagnostics` first and fix what it reports (see `.clinerules/diagnostics.md`).
 
 ### Visible by default
 
