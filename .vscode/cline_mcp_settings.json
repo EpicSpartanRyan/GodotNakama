@@ -50,6 +50,13 @@
         "shell"
       ],
       "timeout": 1800
+    },
+    "debugmcp": {
+      "autoApprove": [],
+      "disabled": false,
+      "timeout": 300,
+      "type": "streamableHttp",
+      "url": "http://localhost:3001/mcp"
     }
   }
 }

@@ -60,7 +60,8 @@
         "saxc.search-on",
 
         // Agentic Development
-        "saoudrizwan.claude-dev"
+        "saoudrizwan.claude-dev",
+        "ozzafar.debugmcpextension"
       ],
       "settings": {
         "searchOn.dockerHub": false,
