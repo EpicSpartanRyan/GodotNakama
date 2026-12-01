@@ -30,7 +30,10 @@ Area to tool — match the work to the area, call the tool of that area:
   `godot_stop_profiler_and_convert_trace`.
 - Docs RAG in Qdrant (Godot docs, Nakama docs, the 20 pinned libraries):
   build the index with `docs_build_rag`.
-- Agent skills: install them with `skills_install`.
+- Agent skills and MCP servers: install them with
+  `skills_and_mcp_servers_install` (skills from the lockfile, the MCP
+  servers configuration, the code-review-graph index, and the Semble
+  search warm-up).
 - MCP servers: install their configuration with `mcp_install_servers`.
 - First-time setup of the whole environment: run
   `environment_run_all_first_time_recommended_tasks`.

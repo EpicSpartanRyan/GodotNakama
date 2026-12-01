@@ -8,9 +8,8 @@
       "command": "echo 'Environment setup completed successfully.'",
       "dependsOrder": "sequence",
       "dependsOn": [
-        "Skills: Install",
+        "Skills and MCP Servers: Install",
         "Docs: Build RAG",
-        "MCP: Install Servers",
         ".NET: Restore Tools",
         ".NET: Install Profiler",
         "Templates: Instantiate",
@@ -27,10 +26,12 @@
       "problemMatcher": []
     },
     {
-      "label": "Skills: Install",
+      "label": "Skills and MCP Servers: Install",
       "group": "skills",
       "type": "shell",
-      "command": "npx skills install",
+      "command": "set -Eeuo pipefail; npx skills install; uvx code-review-graph build; uvx --from \"semble[mcp]\" semble search \"healthcheck\" .",
+      "dependsOrder": "sequence",
+      "dependsOn": "MCP: Install Servers",
       "options": {
         "cwd": "${workspaceFolder}"
       },

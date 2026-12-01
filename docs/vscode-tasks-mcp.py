@@ -167,9 +167,8 @@ TASKS = [
         "command": r"""echo 'Environment setup completed successfully.'""",
         "cwd": None,
         "depends_on": [
-            "Skills: Install",
+            "Skills and MCP Servers: Install",
             "Docs: Build RAG",
-            "MCP: Install Servers",
             ".NET: Restore Tools",
             ".NET: Install Profiler",
             "Templates: Instantiate",
@@ -186,11 +185,11 @@ TASKS = [
         "inputs": [],
     },
     {
-        "label": "Skills: Install",
+        "label": "Skills and MCP Servers: Install",
         "type": "shell",
-        "command": r"""npx skills install""",
+        "command": r"""set -Eeuo pipefail; npx skills install; uvx code-review-graph build; uvx --from "semble[mcp]" semble search "healthcheck" .""",
         "cwd": None,
-        "depends_on": [],
+        "depends_on": ["MCP: Install Servers"],
         "inputs": [],
     },
     {
@@ -1029,9 +1028,9 @@ def environment_run_all_first_time_recommended_tasks(
 
 
 @mcp.tool(structured_output=False)
-def skills_install() -> str:
-    """Install the project agent skills (the gamedev skills in .agents/skills, locked in skills-lock.json)."""
-    return _run_chain("Skills: Install", {})
+def skills_and_mcp_servers_install() -> str:
+    """Install the project agent skills (the gamedev skills in .agents/skills, locked in skills-lock.json) and set up the two code-search MCP servers: build the code-review-graph index and warm up the Semble search (first use downloads its embedding model). The MCP servers configuration is installed first (the "MCP: Install Servers" dependency)."""
+    return _run_chain("Skills and MCP Servers: Install", {})
 
 
 @mcp.tool(structured_output=False)
