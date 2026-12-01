@@ -1,5 +1,5 @@
 {
-  "mcpServers": {
+  "servers": {
     "godot-mcp": {
       "type": "stdio",
       "command": "npx",
