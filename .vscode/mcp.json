@@ -4,6 +4,35 @@
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "@yanhuifair/godot-mcp", "-p", "/workspaces/GodotNakama/client/sample-game"]
+    },
+    "docs-rag": {
+      "type": "stdio",
+      "command": "/home/ubuntu/.godotnakama-rag/venv/bin/python",
+      "args": ["/workspaces/GodotNakama/docs/query-rag-mcp.py"]
+    },
+    "vscode-tasks": {
+      "type": "stdio",
+      "command": "/home/ubuntu/.godotnakama-rag/venv/bin/python",
+      "args": ["/workspaces/GodotNakama/docs/vscode-tasks-mcp.py"]
+    },
+    "terminal": {
+      "type": "stdio",
+      "command": "/home/ubuntu/.godotnakama-rag/venv/bin/python",
+      "args": ["/workspaces/GodotNakama/docs/terminal-mcp.py"]
+    },
+    "debugmcp": {
+      "type": "http",
+      "url": "http://localhost:3001/mcp"
+    },
+    "semble": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "semble[mcp]", "semble"]
+    },
+    "code-review-graph": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["code-review-graph", "serve", "--tools", "get_minimal_context_tool,query_graph_tool,get_impact_radius_tool,detect_changes_tool"]
     }
   }
 }
