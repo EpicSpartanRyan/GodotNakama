@@ -61,6 +61,5 @@
       "onAutoForward": "notify"
     }
   },
-  "shutdownAction": "stopCompose",
-  "postCreateCommand": "sudo chown -R ubuntu:ubuntu /home/ubuntu/.cline"
+  "shutdownAction": "stopCompose"
 }

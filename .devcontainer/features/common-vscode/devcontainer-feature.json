@@ -33,7 +33,6 @@
         "eamodio.gitlens",
         "GitHub.vscode-pull-request-github",
         "github.vscode-github-actions",
-        "spmeesseman.vscode-taskexplorer",
         "FanaticPythoner.better-todo-tree",
 
         // Database tools
