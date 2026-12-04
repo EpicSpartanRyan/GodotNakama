@@ -26,11 +26,14 @@ Runs over stdio under the RAG venv python (same as docs-rag):
 
     /home/ubuntu/.godotnakama-rag/venv/bin/python docs/vscode-tasks-mcp.py
 
-Build, test, and run tools enforce a diagnostics gate: before running,
-the server asks the Blackbox MCP server for error-severity diagnostics
-and refuses to run when the editor reports any (see
-_diagnostics_gate). Rules and descriptions never enforced this, so the
-check lives in the tool itself, where the model cannot skip it.
+Build, test, and run tools enforce two gates before running: the
+diagnostics gate asks the Blackbox MCP server for error-severity
+diagnostics and refuses to run when the editor reports any (see
+_diagnostics_gate), and the Semgrep gate scans the repo's code with
+semgrep_scan on the Semgrep MCP server and refuses to run when it
+reports ERROR-severity findings (see _semgrep_gate). Rules and
+descriptions never enforced this, so the checks live in the tool
+itself, where the model cannot skip them.
 """
 
 import json
@@ -63,7 +66,7 @@ OUTPUT_MAX_CHARS = 20000
 
 mcp = MCPServer(
     "godotnakama-vscode-tasks",
-    instructions="VS Code tasks for the GodotNakama repo. Build, test, and run tools check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuse to run if it reports errors. Test runs do not compile the whole codebase, so errors outside the tested packages pass silently without this check.",
+    instructions="VS Code tasks for the GodotNakama repo. Build, test, and run tools check the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuse to run if either check reports errors. Test runs do not compile the whole codebase, so errors outside the tested packages pass silently without these checks.",
 )
 
 # Input definitions, hand-written from the "inputs" section of
@@ -764,8 +767,17 @@ class _McpLineReader:
         return line.decode("utf-8", "replace")
 
 
-def _mcp_request(proc, reader, request_id, method, params, deadline):
-    """Send one JSON-RPC request; return its result, or None on failure."""
+def _mcp_request(proc, reader, request_id, method, params, deadline, on_request=None):
+    """Send one JSON-RPC request; return its result, or None on failure.
+
+    `on_request` answers requests coming back from the server (a
+    message with both "method" and "id"): it takes (method, params)
+    and returns the result dict, or None when the method is not
+    supported (answered with error -32601). The Blackbox server
+    never asks, so its calls pass no handler; the Semgrep server
+    asks for the workspace roots before scanning, and without an
+    answer its scan waits forever.
+    """
     payload = {"jsonrpc": "2.0", "id": request_id, "method": method}
     if params is not None:
         payload["params"] = params
@@ -784,11 +796,25 @@ def _mcp_request(proc, reader, request_id, method, params, deadline):
             continue
         if not isinstance(msg, dict):
             continue
+        if "method" in msg and "id" in msg:
+            # A request from the server: answer it when the caller
+            # supplied a handler, else report it unsupported.
+            result = on_request(msg["method"], msg.get("params") or {}) if on_request else None
+            if result is None:
+                reply = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": "method not supported"}}
+            else:
+                reply = {"jsonrpc": "2.0", "id": msg["id"], "result": result}
+            try:
+                proc.stdin.write((json.dumps(reply) + "\n").encode("utf-8"))
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError):
+                return None
+            continue
         if msg.get("id") == request_id:
             if "error" in msg:
                 return None
             return msg.get("result")
-        # A notification (or another request): ignore it and keep waiting.
+        # A notification: ignore it and keep waiting.
 
 
 def _query_blackbox_diagnostics(command, timeout):
@@ -963,6 +989,302 @@ def _diagnostics_gate(command=None, task_label=None):
 # END DIAGNOSTICS GATE
 
 
+# BEGIN SEMGREP GATE
+# Server-side enforcement of the Semgrep code-smell check. Build,
+# test, and run tools scan the repo's code with semgrep_scan on the
+# Semgrep MCP server before running, and refuse to run when it
+# reports ERROR-severity findings. Same shape as the diagnostics
+# gate: the check lives in the tool itself, where the model cannot
+# skip it. Only ERROR findings block a run — WARNING findings never
+# do (measured: the repo already carries WARNING findings in
+# settled code, so a WARNING threshold would keep the gate red
+# forever). The server speaks MCP over stdio, started with uvx from
+# the official Semgrep binary, exactly like the semgrep entry in
+# cline_mcp_settings.json. When the server is missing or
+# unreachable the gate fails OPEN (the task runs, with a note) —
+# the server must keep working on machines without Semgrep
+# installed. Only a successful scan answer reporting ERROR
+# findings, or an unparseable non-empty answer, blocks the run.
+SEMGREP_GATE_TIMEOUT_SECONDS = 120
+SEMGREP_GATE_MAX_CHARS = 4000
+SEMGREP_GATE_MAX_ISSUES = 50
+SEMGREP_SCAN_EXTENSIONS = {".go", ".cs", ".gd", ".py", ".js", ".ts", ".sh"}
+SEMGREP_SCAN_EXCLUDE_DIRS = {".git", "node_modules", ".godot", "obj", "bin", "vendor"}
+
+
+def _semgrep_command():
+    """Command to start the Semgrep MCP server (uvx + official binary)."""
+    uvx = shutil.which("uvx")
+    if uvx is None:
+        return None
+    return [uvx, "--from", "semgrep", "semgrep", "mcp"]
+
+
+def _semgrep_roots_request(method, params):
+    """Answer server-initiated requests from the Semgrep MCP server.
+
+    The server asks for the workspace roots before scanning (it
+    rejects files outside the workspace); without an answer the
+    scan waits forever. Only roots/list and ping are answered.
+    """
+    if method == "roots/list":
+        return {"roots": [{"uri": REPO_ROOT.as_uri(), "name": REPO_ROOT.name}]}
+    if method == "ping":
+        return {}
+    return None
+
+
+def _semgrep_files():
+    """Repo code files worth scanning, as repo-relative paths.
+
+    Source extensions only, vendored and generated dirs left out
+    (backend/vendor is not the repo's code; .godot, obj, and bin
+    are build output). Sorted, so the scan order is stable.
+    """
+    found = []
+    for root, dirs, files in os.walk(REPO_ROOT):
+        dirs[:] = sorted(d for d in dirs if d not in SEMGREP_SCAN_EXCLUDE_DIRS)
+        for name in sorted(files):
+            path = Path(root) / name
+            if path.suffix not in SEMGREP_SCAN_EXTENSIONS:
+                continue
+            if not path.is_file():
+                continue
+            found.append(str(path.relative_to(REPO_ROOT)))
+    return sorted(found)
+
+
+def _semgrep_scan_groups(files):
+    """Group files so every semgrep_scan call has unique basenames.
+
+    The server copies files into one temp dir and reports findings
+    by basename, so two files sharing a basename would collapse
+    into one (measured: client/sample-game/plug.gd and
+    client/sample-game/addons/gd-plug/plug.gd scan as one). Files
+    with a unique basename go in one call; each file past the
+    first in a colliding group gets its own call.
+    """
+    by_base = {}
+    order = []
+    for rel in files:
+        base = os.path.basename(rel)
+        if base not in by_base:
+            by_base[base] = []
+            order.append(base)
+        by_base[base].append(rel)
+    groups = []
+    main = []
+    for base in order:
+        main.append(by_base[base][0])
+        for extra in by_base[base][1:]:
+            groups.append([extra])
+    groups.insert(0, main)
+    return groups
+
+
+def _query_semgrep_scan(command, files, timeout):
+    """Scan the repo's code files with the Semgrep MCP server.
+
+    One MCP session (initialize, then one semgrep_scan call per
+    basename group). Returns a list of (text, path_map) per call —
+    the tool's text answer plus basename-to-relative-path for the
+    files in that call — or None when the server cannot be reached.
+    A call whose answer carries no text at all also returns None
+    (fail open); a call whose answer is not Semgrep JSON still
+    returns its text, and the parser decides what it blocks on.
+    """
+    deadline = time.monotonic() + timeout
+    try:
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            cwd=str(REPO_ROOT),
+        )
+    except OSError:
+        return None
+    try:
+        reader = _McpLineReader(proc)
+        result = _mcp_request(
+            proc, reader, 1, "initialize",
+            {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"roots": {"listChanged": True}},
+                "clientInfo": {"name": "vscode-tasks-semgrep-gate", "version": "1.0.0"},
+            },
+            deadline,
+            on_request=_semgrep_roots_request,
+        )
+        if result is None:
+            return None
+        try:
+            proc.stdin.write(
+                (json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n").encode("utf-8")
+            )
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            return None
+        out = []
+        for i, group in enumerate(_semgrep_scan_groups(files)):
+            args = {"code_files": [{"path": str(REPO_ROOT / rel)} for rel in group]}
+            result = _mcp_request(
+                proc, reader, 2 + i, "tools/call",
+                {"name": "semgrep_scan", "arguments": args},
+                deadline,
+                on_request=_semgrep_roots_request,
+            )
+            if not isinstance(result, dict):
+                return None
+            text = None
+            for item in result.get("content", []):
+                if isinstance(item, dict) and item.get("type") == "text":
+                    text = item.get("text", "")
+                    break
+            if text is None:
+                return None
+            out.append((text, {os.path.basename(rel): rel for rel in group}))
+        return out
+    finally:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+
+
+def _parse_semgrep(text, path_map):
+    """Parse one semgrep_scan answer into (count, sections, files, scanned).
+
+    The answer is Semgrep JSON: results carry check_id, path
+    (basename), start.line, and extra.severity/message. Only
+    ERROR-severity findings count; WARNING and INFO never block a
+    run. `sections` is one formatted block per file with ERROR
+    findings ("rel/path (N errors):" followed by
+    "- line L: check_id: message" lines), `files` is how many
+    files that is (None when the answer was not parseable),
+    `scanned` is how many files the server reports scanned in
+    this call. Unparseable non-empty output fails closed (counted
+    as one issue showing the raw answer) so the refusal names
+    what it saw.
+    """
+    if text is None:
+        return 0, [], 0, 0
+    stripped = text.strip()
+    if not stripped:
+        return 0, [], 0, 0
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return 1, [stripped[:SEMGREP_GATE_MAX_CHARS]], None, 0
+    if not isinstance(data, dict):
+        return 1, [stripped[:SEMGREP_GATE_MAX_CHARS]], None, 0
+    paths = data.get("paths")
+    scanned = len(paths.get("scanned", [])) if isinstance(paths, dict) else 0
+    flat = []
+    for finding in data.get("results", []):
+        if not isinstance(finding, dict):
+            continue
+        extra = finding.get("extra", {})
+        if not isinstance(extra, dict):
+            continue
+        if str(extra.get("severity", "")).upper() != "ERROR":
+            continue
+        base = finding.get("path", "?")
+        path = path_map.get(base, base)
+        start = finding.get("start", {})
+        line = start.get("line", "?") if isinstance(start, dict) else "?"
+        detail = f"line {line}: {finding.get('check_id', '')}: {extra.get('message', '')}"
+        flat.append((path, detail))
+    count = len(flat)
+    shown = flat[:SEMGREP_GATE_MAX_ISSUES]
+    grouped = {}
+    order = []
+    for path, detail in shown:
+        if path not in grouped:
+            grouped[path] = []
+            order.append(path)
+        grouped[path].append(detail)
+    sections = [
+        f"{path} ({len(grouped[path])} error{'s' if len(grouped[path]) != 1 else ''}):\n"
+        + "\n".join(f"- {d}" for d in grouped[path])
+        for path in order
+    ]
+    return count, sections, len({p for p, _ in flat}), scanned
+
+
+def _semgrep_gate(command=None, task_label=None):
+    """Enforce the Semgrep check before a build/test/run task.
+
+    Returns (blocked, message): blocked True with a refusal naming
+    the task, what was checked, and the ERROR findings grouped by
+    file when the scan reports any; blocked False with None when
+    the scan is clean; blocked False with a one-line note when the
+    server could not be reached or a file was not scanned, so the
+    task still runs (fail open).
+    """
+    if command is None:
+        command = _semgrep_command()
+    if command is None:
+        return False, (
+            "NOTE: Semgrep could not be checked "
+            "(uvx not found, so the semgrep MCP server cannot start); running the task without the check."
+        )
+    files = _semgrep_files()
+    answers = _query_semgrep_scan(command, files, SEMGREP_GATE_TIMEOUT_SECONDS)
+    if answers is None:
+        return False, (
+            "NOTE: Semgrep could not be checked "
+            "(semgrep MCP server did not answer); running the task without the check."
+        )
+    count = 0
+    sections = []
+    n_files = 0
+    scanned = 0
+    all_parsed = True
+    for text, path_map in answers:
+        c, s, f, sc = _parse_semgrep(text, path_map)
+        count += c
+        sections.extend(s)
+        scanned += sc
+        if f is None:
+            all_parsed = False
+        else:
+            n_files += f
+    note = ""
+    if all_parsed and len(files) > scanned:
+        note = (
+            f"NOTE: Semgrep scanned {scanned} of {len(files)} repo code file(s); "
+            f"{len(files) - scanned} were not scanned by the server (it skips Go test files)."
+        )
+    if count == 0:
+        return False, note or None
+    task = task_label or "the task"
+    where = f" in {n_files} file(s)" if n_files else ""
+    extra = (
+        f"\n\n- ... and {count - SEMGREP_GATE_MAX_ISSUES} more error(s) not shown"
+        if count > SEMGREP_GATE_MAX_ISSUES
+        else ""
+    )
+    refusal = (
+        f"REFUSED: {task} did not run — Semgrep reports "
+        f"{count} ERROR-severity finding(s){where}.\n"
+        "Checked with semgrep_scan on the semgrep MCP server before running; nothing was executed. Fix the findings, "
+        "then run the task again.\n\n"
+        + "\n\n".join(sections)
+        + extra
+    )
+    if note:
+        refusal += f"\n\n{note}"
+    return True, refusal
+
+
+# END SEMGREP GATE
+
+
 def _run_chain(label, inputs):
     """Run a task and its dependsOn chain, dependencies first.
 
@@ -1002,13 +1324,24 @@ def _run_chain(label, inputs):
 
 
 def _run_chain_checked(label, inputs):
-    """Run a build/test/run task, enforcing the diagnostics gate first."""
+    """Run a build/test/run task, enforcing both gates first.
+
+    The diagnostics gate runs first (cheap: the editor already
+    computed it), then the Semgrep gate; a refusal from either
+    stops the task, and the Semgrep scan is skipped when the
+    diagnostics gate already refused. A NOTE from a gate that
+    failed open travels with the task output.
+    """
     blocked, message = _diagnostics_gate(task_label=label)
     if blocked:
         return message
+    sem_blocked, sem_message = _semgrep_gate(task_label=label)
+    if sem_blocked:
+        return sem_message
     out = _run_chain(label, inputs)
-    if message:
-        return f"{message}\n\n{out}"
+    notes = [m for m in (message, sem_message) if m]
+    if notes:
+        return "\n\n".join(notes) + "\n\n" + out
     return out
 
 
@@ -1160,7 +1493,7 @@ def git_clean() -> str:
 
 @mcp.tool(structured_output=False)
 def godot_build() -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Build the Godot C# game in client/sample-game."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Build the Godot C# game in client/sample-game."""
     return _run_chain_checked("Godot: Build", {})
 
 
@@ -1172,13 +1505,13 @@ def gdextension_initialize_submodules() -> str:
 
 @mcp.tool(structured_output=False)
 def gdextension_clean_and_build_with_scons() -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Clean and rebuild the GDExtension native code in client/gdextension with SCons."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Clean and rebuild the GDExtension native code in client/gdextension with SCons."""
     return _run_chain_checked("GDExtension: Clean and Build with SCons", {})
 
 
 @mcp.tool(structured_output=False)
 def dotnet_test() -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the test run does not compile the whole codebase, so errors outside the tested packages would pass silently. Run the .NET tests for the Godot C# game (the sample-game.Tests project in client/)."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the test run does not compile the whole codebase, so errors outside the tested packages would pass silently. Run the .NET tests for the Godot C# game (the sample-game.Tests project in client/)."""
     return _run_chain_checked(".NET: Test", {})
 
 
@@ -1189,7 +1522,7 @@ def godot_export_game(
         Field(description="Select export platform (default: Windows Desktop)."),
     ] = None,
 ) -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Export the Godot game in client/sample-game for Windows, Linux, macOS, or all platforms."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Export the Godot game in client/sample-game for Windows, Linux, macOS, or all platforms."""
     return _run_chain_checked("Godot: Export Game", {
         "godotExportPlatform": godot_export_platform,
     })
@@ -1241,19 +1574,19 @@ def godot_start_wayland(
 
 @mcp.tool(structured_output=False)
 def godot_start_profiler_server() -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Start the Godot profiler server for the sample game in client/sample-game. Builds the game first."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Start the Godot profiler server for the sample game in client/sample-game. Builds the game first."""
     return _run_chain_checked("Godot: Start Profiler Server", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_run_game_and_profile_direct() -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Run the Godot game in client/sample-game with profiling enabled, in a visible window. Starts the profiler server first."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Run the Godot game in client/sample-game with profiling enabled, in a visible window. Starts the profiler server first."""
     return _run_chain_checked("Godot: Run Game & Profile (direct)", {})
 
 
 @mcp.tool(structured_output=False)
 def godot_run_game_and_profile_direct_wayland() -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Run the Godot game in client/sample-game with profiling enabled, on Wayland, in a visible window. Starts the profiler server first."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Run the Godot game in client/sample-game with profiling enabled, on Wayland, in a visible window. Starts the profiler server first."""
     return _run_chain_checked("Godot: Run Game & Profile (direct / Wayland)", {})
 
 
@@ -1284,7 +1617,7 @@ def nakama_go_vendor() -> str:
 
 @mcp.tool(structured_output=False)
 def nakama_test() -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the test run does not compile the whole codebase, so errors outside the tested packages would pass silently. Run the tests of the Nakama server. The Go code in backend/ IS the Nakama server: the healthcheck RPC, every RPC, match handlers, modules, and all backend Go code."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the test run does not compile the whole codebase, so errors outside the tested packages would pass silently. Run the tests of the Nakama server. The Go code in backend/ IS the Nakama server: the healthcheck RPC, every RPC, match handlers, modules, and all backend Go code."""
     return _run_chain_checked("Nakama: Test", {})
 
 
@@ -1295,7 +1628,7 @@ def nakama_build_plugin(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Build the Nakama server plugin from the Go code in backend/."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Build the Nakama server plugin from the Go code in backend/."""
     return _run_chain_checked("Nakama: Build Plugin", {
         "pluginNameInput": plugin_name_input,
     })
@@ -1308,7 +1641,7 @@ def nakama_build_and_restart(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Rebuild the Nakama server plugin from the Go code in backend/ and restart the Nakama server. Vendors the Go modules and builds the plugin first."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Rebuild the Nakama server plugin from the Go code in backend/ and restart the Nakama server. Vendors the Go modules and builds the plugin first."""
     return _run_chain_checked("Nakama: Build & Restart", {
         "pluginNameInput": plugin_name_input,
     })
@@ -1316,7 +1649,7 @@ def nakama_build_and_restart(
 
 @mcp.tool(structured_output=False)
 def nakama_restart_server() -> str:
-    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server before running, and refuses to run if it reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Restart the Nakama server (the Docker container running the backend Go code)."""
+    """This task checks the editor's diagnostics with workspace_get_diagnostics on the blackbox MCP server and the repo for ERROR-severity findings with semgrep_scan on the semgrep MCP server before running, and refuses to run if either check reports errors — the editor already knows the errors, so this task would run on code that is already known broken. Restart the Nakama server (the Docker container running the backend Go code)."""
     return _run_chain_checked("Nakama: Restart Server", {})
 
 
