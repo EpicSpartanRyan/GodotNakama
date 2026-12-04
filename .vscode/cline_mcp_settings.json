@@ -107,6 +107,24 @@
         "atuin_output"
       ],
       "timeout": 300
+    },
+    "semgrep": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "semgrep",
+        "semgrep",
+        "mcp"
+      ],
+      "disabled": false,
+      "autoApprove": [
+        "semgrep_scan",
+        "semgrep_scan_with_custom_rule",
+        "get_abstract_syntax_tree",
+        "get_supported_languages",
+        "semgrep_rule_schema"
+      ],
+      "timeout": 300
     }
   }
 }
