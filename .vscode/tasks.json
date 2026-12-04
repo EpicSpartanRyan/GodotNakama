@@ -9,6 +9,7 @@
       "dependsOrder": "sequence",
       "dependsOn": [
         "Skills and MCP Servers: Install",
+        "Atuin: Install",
         "Docs: Build RAG",
         ".NET: Restore Tools",
         ".NET: Install Profiler",
@@ -32,6 +33,16 @@
       "command": "set -Eeuo pipefail; npx skills install; uvx code-review-graph build; uvx --from \"semble[mcp]\" semble search \"healthcheck\" .",
       "dependsOrder": "sequence",
       "dependsOn": "MCP: Install Servers",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Atuin: Install",
+      "group": "mcp",
+      "type": "shell",
+      "command": "set -Eeuo pipefail; ATUIN_BIN=\"$HOME/.atuin/bin/atuin\"; if [[ ! -x \"$ATUIN_BIN\" ]]; then curl --proto '=https' --tlsv1.2 -LsSf https://setup.atuin.sh | sh -s -- --non-interactive --sync off; fi; \"$ATUIN_BIN\" setup --yes --sync off; \"$ATUIN_BIN\" daemon status; echo 'Atuin is ready. Open a new terminal for Ctrl-R history search; Cline loads the atuin MCP server from cline_mcp_settings.json (refresh the MCP panel if it does not appear).'",
       "options": {
         "cwd": "${workspaceFolder}"
       },

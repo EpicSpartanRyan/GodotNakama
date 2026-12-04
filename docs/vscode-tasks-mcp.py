@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """docs/vscode-tasks-mcp.py — MCP server exposing the repo's VS Code tasks.
 
-One MCP tool per task (38 tools, the godot-mcp pattern): each tool is
+One MCP tool per task (39 tools, the godot-mcp pattern): each tool is
 one VS Code task, named after its label, and runs that task's exact
 baked command. There are no generic tools — no list, no run-by-label.
 The model picks the tool whose name matches the work, instead of
@@ -168,6 +168,7 @@ TASKS = [
         "cwd": None,
         "depends_on": [
             "Skills and MCP Servers: Install",
+            "Atuin: Install",
             "Docs: Build RAG",
             ".NET: Restore Tools",
             ".NET: Install Profiler",
@@ -190,6 +191,14 @@ TASKS = [
         "command": r"""set -Eeuo pipefail; npx skills install; uvx code-review-graph build; uvx --from "semble[mcp]" semble search "healthcheck" .""",
         "cwd": None,
         "depends_on": ["MCP: Install Servers"],
+        "inputs": [],
+    },
+    {
+        "label": "Atuin: Install",
+        "type": "shell",
+        "command": r"""set -Eeuo pipefail; ATUIN_BIN="$HOME/.atuin/bin/atuin"; if [[ ! -x "$ATUIN_BIN" ]]; then curl --proto '=https' --tlsv1.2 -LsSf https://setup.atuin.sh | sh -s -- --non-interactive --sync off; fi; "$ATUIN_BIN" setup --yes --sync off; "$ATUIN_BIN" daemon status; echo 'Atuin is ready. Open a new terminal for Ctrl-R history search; Cline loads the atuin MCP server from cline_mcp_settings.json (refresh the MCP panel if it does not appear).'""",
+        "cwd": None,
+        "depends_on": [],
         "inputs": [],
     },
     {
@@ -1020,7 +1029,7 @@ def environment_run_all_first_time_recommended_tasks(
         Field(description="Name of compiled plugin, without .so (default: backend)."),
     ] = None,
 ) -> str:
-    """Run the whole first-time setup in order: agent skills, docs RAG, MCP servers, .NET tools and profiler, template files, Aseprite assets, Godot export templates and addons, Godot build and export, Nakama build and restart, and the environment doctor checks."""
+    """Run the whole first-time setup in order: agent skills, Atuin shell history, docs RAG, MCP servers, .NET tools and profiler, template files, Aseprite assets, Godot export templates and addons, Godot build and export, Nakama build and restart, and the environment doctor checks."""
     return _run_chain("Environment: Run all first time recommended tasks", {
         "godotExportPlatform": godot_export_platform,
         "pluginNameInput": plugin_name_input,
@@ -1031,6 +1040,12 @@ def environment_run_all_first_time_recommended_tasks(
 def skills_and_mcp_servers_install() -> str:
     """Install the project agent skills (the gamedev skills in .agents/skills, locked in skills-lock.json) and set up the two code-search MCP servers: build the code-review-graph index and warm up the Semble search (first use downloads its embedding model). The MCP servers configuration is installed first (the "MCP: Install Servers" dependency)."""
     return _run_chain("Skills and MCP Servers: Install", {})
+
+
+@mcp.tool(structured_output=False)
+def atuin_install() -> str:
+    """Install Atuin shell history: the binary, shell hooks, the daemon, and sync off, importing existing shell history when present. The atuin MCP server in cline_mcp_settings.json needs this binary to start."""
+    return _run_chain("Atuin: Install", {})
 
 
 @mcp.tool(structured_output=False)
