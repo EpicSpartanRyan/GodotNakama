@@ -95,6 +95,18 @@
         "detect_changes_tool"
       ],
       "timeout": 300
+    },
+    "atuin": {
+      "command": "/home/ubuntu/.atuin/bin/atuin",
+      "args": [
+        "mcp"
+      ],
+      "disabled": false,
+      "autoApprove": [
+        "atuin_history",
+        "atuin_output"
+      ],
+      "timeout": 300
     }
   }
 }
