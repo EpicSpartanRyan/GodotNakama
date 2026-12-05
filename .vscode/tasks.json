@@ -18,8 +18,11 @@
         "Aseprite: Install Tools",
         "Godot: Install Export Templates",
         "Godot: Install Addons",
+        ".NET: Test",
         "Godot: Build",
         "Godot: Export Game",
+        "Nakama: Go Vendor",
+        "Nakama: Test",
         "Nakama: Build & Restart",
         "Nakama: Open Panel",
         "Environment: Run Doctor"
@@ -262,12 +265,8 @@
     {
       "label": ".NET: Test",
       "group": "testing",
-      "type": "process",
-      "command": "dotnet",
-      "args": [
-        "test",
-        "${workspaceFolder}/client/sample-game.Tests/Sample-Game.Tests.csproj"
-      ],
+      "type": "shell",
+      "command": "set -o pipefail; mkdir -p logs; log_file=\"logs/dotnet-test-$(date +%Y%m%d-%H%M%S).log\"; dotnet test \"${workspaceFolder}/client/sample-game.Tests/Sample-Game.Tests.csproj\" 2>&1 | tee \"$log_file\"; pipeline_status=(\"${PIPESTATUS[@]}\"); sed -i 's/\\x1B\\[[0-9;]*[mK]//g' \"$log_file\"; if (( pipeline_status[0] != 0 )); then exit \"${pipeline_status[0]}\"; elif (( pipeline_status[1] != 0 )); then echo 'ERROR: Failed to write the test log.' >&2; exit \"${pipeline_status[1]}\"; fi; printf 'Test output saved to %s\\n' \"$log_file\"",
       "options": {
         "cwd": "${workspaceFolder}"
       },
@@ -457,15 +456,8 @@
     {
       "label": "Nakama: Test",
       "group": "testing",
-      "type": "process",
-      "command": "go",
-      "args": [
-        "test",
-        "-v",
-        "-count=1",
-        "--mod=vendor",
-        "./..."
-      ],
+      "type": "shell",
+      "command": "set -o pipefail; mkdir -p \"${workspaceFolder}/logs\"; log_file=\"${workspaceFolder}/logs/nakama-test-$(date +%Y%m%d-%H%M%S).log\"; go test -v -count=1 --mod=vendor ./... 2>&1 | tee \"$log_file\"; pipeline_status=(\"${PIPESTATUS[@]}\"); sed -i 's/\\x1B\\[[0-9;]*[mK]//g' \"$log_file\"; if (( pipeline_status[0] != 0 )); then exit \"${pipeline_status[0]}\"; elif (( pipeline_status[1] != 0 )); then echo 'ERROR: Failed to write the test log.' >&2; exit \"${pipeline_status[1]}\"; fi; printf 'Test output saved to %s\\n' \"$log_file\"",
       "options": {
         "cwd": "${workspaceFolder}/backend"
       },
