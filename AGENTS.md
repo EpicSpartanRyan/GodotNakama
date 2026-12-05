@@ -14,7 +14,7 @@ least friction possible.
     (NOT `localhost` — inside the container, localhost is the container
     itself and gives ECONNREFUSED; requires "Expose Ollama to the network"
     on in the Ollama app).
-  - Model: `qwen3-coder:30b-a3b-q4_K_M`, context window 65536.
+  - Plan model: `mimo-v2.6:9b-q4_K_M` (MiMo-V2.6-Distill-Qwen-9B); Act model: `mellum-cline` (Mellum 2.1 12B, Q4_K_M); context window 131072 for both.
   - Cline's config lives in `~/.cline`, mounted as a named volume — it
     survives devcontainer rebuilds.
 - Node 22 is installed in the devcontainer.
