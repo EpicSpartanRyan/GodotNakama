@@ -71,7 +71,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglx-mesa0=25.2.8-0ubuntu0.24.04.5 \
     libglib2.0-0t64=2.80.0-6ubuntu3.10 \
     libdbus-1-3=1.14.10-4ubuntu4.1 \
-    dbus-x11=1.14.10-4ubuntu4.1 \
+    dbus-x11=1.14.10-4ubuntu4.2 \
     libpulse0=1:16.1+dfsg1-2ubuntu10.1 \
     libasound2t64=1.2.11-1ubuntu0.6 \
     libasound2-plugins=1.2.7.1-1ubuntu5 \
