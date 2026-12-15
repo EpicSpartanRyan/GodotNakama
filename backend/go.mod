@@ -1,13 +1,13 @@
 module bryanvalc.com/go-project
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.30
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
-	github.com/heroiclabs/nakama-common v1.49.0
+	github.com/heroiclabs/nakama-common v1.50.0
 	github.com/jellydator/ttlcache/v3 v3.4.1
 	github.com/mlange-42/ark v0.8.3
 	github.com/mlange-42/ark-serde v0.3.2
