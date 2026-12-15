@@ -116,6 +116,8 @@ github.com/magiconair/properties v1.18.12 h1:sT9zQpvTB3B4gzrX0tmZNTEaGyg8Zw55MFY
 github.com/magiconair/properties v1.18.12/go.mod h1:Dhd985XPs7jluiymwWYZ0G4Z61jb3vdS329zhj2hYo0=
 github.com/mlange-42/ark v0.8.3 h1:vgmV4EiwqYbW9adiO576zapzW/O0BhkuUT2IXlqJ43s=
 github.com/mlange-42/ark v0.8.3/go.mod h1:gkS9cuklENPTmSjL2z4DcJgJsIVqF1yNwFlx48Hz/Sw=
+github.com/mlange-42/ark v0.8.4 h1:7ol926oWiJx2vR29YJc4JJOhTtsZLsRXwLJuZdTiOfo=
+github.com/mlange-42/ark v0.8.4/go.mod h1:gkS9cuklENPTmSjL2z4DcJgJsIVqF1yNwFlx48Hz/Sw=
 github.com/mlange-42/ark-serde v0.3.2 h1:tq7YCX18+vKpD82GhZmsRRXkUt2HA1SFaUoNYLPfFn4=
 github.com/mlange-42/ark-serde v0.3.2/go.mod h1:1JC5wc2UQ+3+XjGe122fiwR9pR23qBEZCi00wrJikI4=
 github.com/moby/docker-image-spec v1.3.1 h1:jMKff3w6PgbfSa69GfNg+zN/XLhfXJGnEx3Nl2EsFP0=
