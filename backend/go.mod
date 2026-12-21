@@ -9,7 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
 	github.com/heroiclabs/nakama-common v1.49.0
 	github.com/jellydator/ttlcache/v3 v3.4.1
-	github.com/mlange-42/ark v0.8.3
+	github.com/mlange-42/ark v0.8.4
 	github.com/mlange-42/ark-serde v0.3.2
 	github.com/samber/do/v2 v2.1.0
 	github.com/stretchr/testify v1.12.1
